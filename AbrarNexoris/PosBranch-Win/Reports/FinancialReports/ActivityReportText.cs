@@ -193,7 +193,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                 // Compare the endpoints when the business key identifies exactly one record.
                 if (original.Count == 1 && final.Count == 1)
                 {
-                    Detail detail = final[0].Detail(ChangedFields(original[0].Values, final[0].Values, final[0].FieldSeparator));
+                    Detail detail = final[0].ChangedDetail(original[0]);
                     if (detail != null && seen.Add(detail.Key))
                         yield return detail;
                     continue;
@@ -237,8 +237,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                     if (before.Count == 1 && after.Count == 1)
                     {
                         Image updated = after[0];
-                        var changed = ChangedFields(before[0].Values, updated.Values, updated.FieldSeparator);
-                        Detail detail = updated.Detail(changed);
+                        Detail detail = updated.ChangedDetail(before[0]);
                         if (detail != null)
                             yield return detail;
                         continue;
@@ -278,7 +277,8 @@ namespace PosBranch_Win.Reports.FinancialReports
                 ? DescribeReturnLine(fields) : Describe(fields, record);
             if (readable.Length == 0 && fields.Count == 0)
                 readable = ReadLog(text);
-            return readable.Length == 0 ? null : new Detail(section, row.Field<long?>("Line"), record, readable);
+            return readable.Length == 0 ? null : new Detail(section, row.Field<long?>("Line"), record, readable,
+                SummarizeValues(fields, section, record));
         }
 
         private static string DescribeReturnLine(Dictionary<string, string> fields)
@@ -336,19 +336,86 @@ namespace PosBranch_Win.Reports.FinancialReports
             return string.Join(separator, parts);
         }
 
-        private static string ChangedFields(Dictionary<string, string> before, Dictionary<string, string> after, string separator)
+        private static IEnumerable<(string Key, string Text)> ChangedFields(Dictionary<string, string> before,
+            Dictionary<string, string> after)
         {
-            var changes = new List<string>();
             foreach (var entry in DisplayFields(before.Keys.Concat(after.Keys)))
             {
                 string oldValue = Find(before, entry.Key);
                 string newValue = Find(after, entry.Key);
                 if (!string.Equals(oldValue, newValue, StringComparison.Ordinal))
-                    changes.Add($"{entry.Label} {DisplayValue(entry.Label, oldValue, entry.Key)} → {DisplayValue(entry.Label, newValue, entry.Key)}");
+                    yield return (entry.Key,
+                        FieldChangeText(entry.Label, oldValue, newValue, entry.Key));
             }
             if (Find(after, "credentialschanged") == "1" && Find(before, "credentialschanged") != "1")
-                changes.Add("Password changed");
-            return string.Join(separator, changes);
+                yield return ("CredentialsChanged", "Password changed");
+        }
+
+        private static string FieldChangeText(string label, string before, string after, string key) =>
+            $"{label} {DisplayValue(label, before, key)} → {DisplayValue(label, after, key)}";
+
+        private static string SummarizeValues(Dictionary<string, string> values, string section, string record)
+        {
+            var selected = new List<string>();
+            void Add(string label, params string[] keys)
+            {
+                string value = Find(values, keys);
+                if (value.Length > 0 && !value.Equals(record, StringComparison.CurrentCultureIgnoreCase))
+                    selected.Add(label + " " + DisplayValue(label, value, keys[0]));
+            }
+
+            if (section == "Item line" || section == "Current lines" || values.ContainsKey("returnqty"))
+            {
+                Add("Qty", "qty", "quantity");
+                Add("Return qty", "returnqty");
+                Add("Returned", "returned");
+                Add("Unit", "unit");
+                Add("Cost", "cost", "unitcost");
+                Add("Price", "unitprice", "salesprice");
+                Add("Amount", "totalamount", "totalsp", "amount", "netamount");
+                Add("Reason", "reason");
+            }
+            else if (section.IndexOf("posting", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                Add("Debit", "debit");
+                Add("Credit", "credit");
+                Add("Method", "paymodename", "mode");
+            }
+            else
+            {
+                Add("Customer", "customername");
+                Add("Supplier", "vendorname");
+                Add("Invoice", "invoiceno");
+                Add("Method", "paymodename", "paymode", "mode");
+                Add("Total", "grandtotal", "netamount", "totalamount", "paymentamount", "receiptamount", "amount");
+                Add("Alias", "alias");
+                Add("Group", "groupname", "groupid");
+                Add("Barcode", "barcode");
+                Add("Status", "statusname", "status");
+                Add("Access level", "userlevelid");
+                Add("Cost", "cost", "unitcost");
+                Add("Retail price", "retailprice");
+            }
+            if (selected.Count == 0)
+                selected.AddRange(DisplayFields(values.Keys)
+                    .Where(entry => IsSummaryField(entry.Key) && values[entry.Key].Length > 0 &&
+                        !values[entry.Key].Equals(record, StringComparison.CurrentCultureIgnoreCase))
+                    .Take(3).Select(entry => entry.Label + " " + DisplayValue(entry.Label, values[entry.Key], entry.Key)));
+
+            return ShortDetailText(string.Join(" · ", selected));
+        }
+
+        private static bool IsSummaryField(string key) =>
+            !key.EndsWith("id", StringComparison.OrdinalIgnoreCase) &&
+            !key.Equals("SlNo", StringComparison.OrdinalIgnoreCase) &&
+            !key.Equals("BranchName", StringComparison.OrdinalIgnoreCase) &&
+            !key.Equals("StockValue", StringComparison.OrdinalIgnoreCase);
+
+        internal static string ShortDetailText(string text)
+        {
+            string summary = string.Join(" · ", text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Trim()).Where(line => line.Length > 0).Take(3));
+            return summary.Length > 300 ? summary.Substring(0, 297).TrimEnd() + "…" : summary;
         }
 
         private static IEnumerable<(string Key, string Label)> DisplayFields(IEnumerable<string> keys)
@@ -448,7 +515,20 @@ namespace PosBranch_Win.Reports.FinancialReports
             internal string Identity => string.Join("|", new[] { Find(Values, "slno"), Find(Values, "unitid"),
                 Find(Values, "packing"), Find(Values, "batchid", "batchno") });
 
-            internal Detail Detail(string description, string section = "Changed")
+            internal Detail ChangedDetail(Image before)
+            {
+                var changes = ChangedFields(before.Values, Values).ToList();
+                var important = changes.Where(change => IsSummaryField(change.Key)).ToList();
+                if (important.Count == 0)
+                    important = changes;
+                string summary = string.Join(" · ", important.Take(5).Select(change => change.Text));
+                if (changes.Count > Math.Min(important.Count, 5))
+                    summary += $" · +{changes.Count - Math.Min(important.Count, 5)} more";
+                return Detail(string.Join(FieldSeparator, changes.Select(change => change.Text)),
+                    summary: ShortDetailText(summary));
+            }
+
+            internal Detail Detail(string description, string section = "Changed", string summary = null)
             {
                 if (string.IsNullOrEmpty(description))
                     return null;
@@ -462,7 +542,9 @@ namespace PosBranch_Win.Reports.FinancialReports
                 long? line = long.TryParse(Find(Values, "slno"), out long number) ? number : (long?)null;
                 if (section == "Item line" && line.HasValue && record == Module + " " + Document)
                     record = "Line " + line.Value.ToString(CultureInfo.CurrentCulture);
-                return new Detail(section, line, record.Trim(), description);
+                if (summary == null)
+                    summary = SummarizeValues(Values, section, record);
+                return new Detail(section, line, record.Trim(), description, summary);
             }
         }
 
@@ -472,14 +554,16 @@ namespace PosBranch_Win.Reports.FinancialReports
             internal readonly long? Line;
             internal readonly string Record;
             internal readonly string Text;
+            internal readonly string Summary;
             internal Tuple<string, string, long?, string> Key => Tuple.Create(Section, Record, Line, Text);
 
-            internal Detail(string section, long? line, string record, string text)
+            internal Detail(string section, long? line, string record, string text, string summary = null)
             {
                 Section = section;
                 Line = line;
                 Record = record;
                 Text = text;
+                Summary = !string.IsNullOrWhiteSpace(summary) ? summary : ShortDetailText(text);
             }
         }
     }

@@ -25,6 +25,7 @@ namespace PosBranch_Win.Reports.FinancialReports
         private const string DetailsRelation = "ActivityDetails";
         private const string ActivityKey = "ActivityKey";
         private const string Snapshot = "Snapshot";
+        private const string DetailLabel = "DetailLabel";
         private const string ActionLabelColumn = "ActionLabel";
         private enum ReportPeriod
         {
@@ -182,7 +183,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                 e.Row.ExpansionIndicator = ShowExpansionIndicator.Always;
 
             string[] columns = e.Row.Band.Index == 0
-                ? new[] { ActionLabelColumn, Snapshot } : new[] { "Section", "Record", "Details" };
+                ? new[] { ActionLabelColumn, Snapshot } : new[] { "Section", "Record", DetailLabel };
             foreach (string column in columns)
             {
                 if (!e.Row.Cells.Exists(column))
@@ -360,6 +361,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             details.Columns.Add("Line", typeof(long));
             details.Columns.Add("Record", typeof(string));
             details.Columns.Add("Details", typeof(string));
+            details.Columns.Add(DetailLabel, typeof(string));
 
             int key = 0;
             foreach (DataRow row in rows.Rows)
@@ -397,7 +399,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                 bool hasReturnGrid = returnGrid.Length > 0;
                 if (hasReturnGrid)
                     details.Rows.Add(key, "Return grid at " + (action == "SAVE" ? "save" : "update"),
-                        DBNull.Value, document, returnGrid);
+                        DBNull.Value, document, returnGrid, ActivityReportText.ShortDetailText(returnGrid));
 
                 foreach (ActivityReportText.Detail change in changes)
                 {
@@ -426,9 +428,9 @@ namespace PosBranch_Win.Reports.FinancialReports
                 string notes = applicationLog && changes.Count == 0 && !hasReturnGrid
                     ? ActivityReportText.ReadLog(snapshot) : string.Empty;
                 if (!string.IsNullOrWhiteSpace(notes))
-                    details.Rows.Add(key, "Recorded notes", DBNull.Value, document, notes);
+                    details.Rows.Add(key, "Recorded notes", DBNull.Value, document, notes, ActivityReportText.ShortDetailText(notes));
                 else if (changes.Count == 0 && !hasReturnGrid)
-                    details.Rows.Add(key, "Activity", DBNull.Value, document, row[Snapshot]);
+                    details.Rows.Add(key, "Activity", DBNull.Value, document, row[Snapshot], row[Snapshot]);
             }
 
             var data = new DataSet();
@@ -440,7 +442,9 @@ namespace PosBranch_Win.Reports.FinancialReports
 
         private static void AddDetail(DataTable table, int key, ActivityReportText.Detail detail, string section = null)
         {
-            table.Rows.Add(key, section ?? detail.Section, (object)detail.Line ?? DBNull.Value, detail.Record, detail.Text);
+            string caption = section ?? detail.Section;
+            table.Rows.Add(key, caption, (object)detail.Line ?? DBNull.Value, detail.Record, detail.Text,
+                detail.Summary);
         }
 
         private async void LoadRowDetails(object sender, CancelableRowEventArgs e)
@@ -471,11 +475,12 @@ namespace PosBranch_Win.Reports.FinancialReports
             DataRow status = activity.Row.GetChildRows(DetailsRelation)
                 .FirstOrDefault(row => (string)row["Section"] == "Lookup failed");
             if (status == null)
-                status = detailRows.Rows.Add(key, "Bill details", DBNull.Value, document, "Loading...");
+                status = detailRows.Rows.Add(key, "Bill details", DBNull.Value, document, "Loading...", "Loading");
             else
             {
                 status["Section"] = "Bill details";
                 status["Details"] = "Loading...";
+                status[DetailLabel] = "Loading";
             }
             string module = Convert.ToString(activity["Module"]);
             string source = Convert.ToString(activity["Source"]);
@@ -500,6 +505,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                     if (current.Rows.Count == 0)
                     {
                         status["Details"] = "No matching bill or record is available on file.";
+                        status[DetailLabel] = "Unavailable";
                     }
                     else
                     {
@@ -524,6 +530,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                     requestedDetails.Remove(activity.Row);
                     status["Section"] = "Lookup failed";
                     status["Details"] = "Couldn’t load the record. Reopen this row to try again.";
+                    status[DetailLabel] = "Retry";
                     System.Diagnostics.Debug.WriteLine(ex);
                 }
             }
@@ -540,7 +547,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                 return;
             }
 
-            using (var detailFont = new Font(Font, e.Row.Cells["Details"].Appearance.FontData.Bold == DefaultableBoolean.True
+            using (var detailFont = new Font(Font, e.Row.Cells[DetailLabel].Appearance.FontData.Bold == DefaultableBoolean.True
                 ? FontStyle.Bold : FontStyle.Regular))
             using (var viewer = new Form
             {
@@ -555,8 +562,8 @@ namespace PosBranch_Win.Reports.FinancialReports
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
                 Text = Convert.ToString(e.Row.Cells["Details"].Value),
-                ForeColor = e.Row.Cells["Details"].Appearance.ForeColor.IsEmpty
-                    ? SystemColors.WindowText : e.Row.Cells["Details"].Appearance.ForeColor,
+                ForeColor = e.Row.Cells[DetailLabel].Appearance.ForeColor.IsEmpty
+                    ? SystemColors.WindowText : e.Row.Cells[DetailLabel].Appearance.ForeColor,
                 Font = detailFont
             })
             {
@@ -600,14 +607,21 @@ namespace PosBranch_Win.Reports.FinancialReports
                 reportGrid.ConfigureGridColumn(detail, "Section", "Detail", 145, null, HAlign.Left, 0);
                 reportGrid.ConfigureGridColumn(detail, "Line", "Line", 55, null, HAlign.Right, 1);
                 reportGrid.ConfigureGridColumn(detail, "Record", "Record / Item", 190, null, HAlign.Left, 2);
-                reportGrid.ConfigureGridColumn(detail, "Details", "Details", 730, null, HAlign.Left, 3);
-                detail.Columns["Details"].CellMultiLine = DefaultableBoolean.True;
-                detail.Columns["Details"].Header.ToolTipText = "Double-click a detail row to read its full text.";
+                HideInternalColumn(detail.Columns["Details"]);
+                reportGrid.ConfigureGridColumn(detail, DetailLabel, "Details", 600, null, HAlign.Left, 3);
+                detail.Columns[DetailLabel].CellMultiLine = DefaultableBoolean.True;
                 detail.Override.RowSizing = RowSizing.AutoFree;
-                detail.Override.RowSizingAutoMaxLines = 8;
+                detail.Override.RowSizingAutoMaxLines = 3;
+                detail.Columns[DetailLabel].Header.ToolTipText = "Double-click a detail row to read its full text.";
             }
 
             reportGrid.ApplySavedLayout();
+            if (e.Layout.Bands.Count > 1)
+            {
+                var summary = e.Layout.Bands[1].Columns[DetailLabel];
+                if (summary.Width < 240)
+                    summary.Width = 600;
+            }
         }
 
         private static void HideInternalColumn(UltraGridColumn column)

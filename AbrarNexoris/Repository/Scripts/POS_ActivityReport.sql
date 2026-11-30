@@ -310,14 +310,6 @@ BEGIN
         NULL, N'Document record', CASE WHEN 0 = 1 THEN N'Currently cancelled or deleted' END
     FROM dbo.BankReconciliation WHERE CompanyId = @CompanyId AND CreatedDate >= @FromDate AND CreatedDate < @LegacyTo
     UNION ALL
-    SELECT p.CreatedDate, p.CompanyId, p.BranchId, p.FinYearId, NULL, NULL, NULL, NULL,
-        N'Payment', N'Sales Payment', N'ON FILE', CONVERT(nvarchar(100), p.BillNo), NULL,
-        p.Amount, N'Document record', CONCAT(N'Bill: ', p.BillNo,
-            CASE WHEN NULLIF(m.PayModeName, '') IS NOT NULL THEN N' | Payment: ' + m.PayModeName END,
-            CASE WHEN p.Amount IS NOT NULL THEN N' | Amount: ' + CONVERT(nvarchar(60), TRY_CONVERT(decimal(28,4),p.Amount)) END)
-    FROM dbo.SPaymentDetails p LEFT JOIN dbo.PayMode m ON m.PayModeID = p.PaymodeId
-    WHERE p.CompanyId = @CompanyId AND p.CreatedDate >= @FromDate AND p.CreatedDate < @LegacyTo
-    UNION ALL
     SELECT CreatedDate, CompanyId, BranchId, FinYearId, TRY_CONVERT(int, UserId), NULL,
         NULL, NULL, N'Counter', N'Shift Closing', N'ON FILE', CONVERT(nvarchar(100), DocNo), NULL,
         TotalCollection, N'Document record', CASE WHEN IsDelete = 1 THEN N'Currently cancelled or deleted' END
@@ -422,8 +414,8 @@ BEGIN
     FROM #ActivityImages a
     LEFT JOIN #DocumentStateChanges state ON state.EventId=a.EventId
     WHERE a.EventId=a.AnchorId AND a.Category IN (N'Transaction',N'Payment',N'Master',N'User',N'Counter')
-      AND (a.SourceTable<>N'Vouchers' OR a.Module NOT LIKE N'% Posting'
-           OR a.Module IN (N'Journal Posting',N'Contra Posting'))
+      AND a.SourceTable<>N'SPaymentDetails'
+      AND (a.SourceTable<>N'Vouchers' OR a.Module NOT LIKE N'% Posting'            OR a.Module IN (N'Journal Posting',N'Contra Posting'))
       AND
       (
           a.ActionType<>N'UPDATE' OR a.DirectVoucherEditId IS NOT NULL OR state.EventId IS NOT NULL
