@@ -102,7 +102,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             period.ValueChanged += (sender, e) => ApplyPeriod();
 
             category.Items.Add("", "All categories");
-            foreach (string name in new[] { "Transaction", "Payment", "Master", "Detail", "User", "Counter" })
+            foreach (string name in new[] { "Transaction", "Payment", "Master", "User", "Counter" })
                 category.Items.Add(name, name);
             PopulateOptions(branch, null, "All branches");
             PopulateOptions(user, null, "All users");
@@ -415,8 +415,8 @@ namespace PosBranch_Win.Reports.FinancialReports
 
                 if (action == "UPDATE")
                 {
-                    string summary = string.Join(" · ", changes.Where(change => change.Text.Contains(" → "))
-                        .Select(change => change.Text).Take(2));
+                    string summary = string.Join(" · ", changes.SelectMany(change => change.Text.Split(new[] { Environment.NewLine, " · " }, StringSplitOptions.None))
+                        .Where(line => line.Contains(" → ")).Take(2));
                     if (summary.Length > 0)
                         row[Snapshot] = summary;
                 }
@@ -540,6 +540,8 @@ namespace PosBranch_Win.Reports.FinancialReports
                 return;
             }
 
+            using (var detailFont = new Font(Font, e.Row.Cells["Details"].Appearance.FontData.Bold == DefaultableBoolean.True
+                ? FontStyle.Bold : FontStyle.Regular))
             using (var viewer = new Form
             {
                 Text = Convert.ToString(e.Row.Cells["Section"].Value),
@@ -552,7 +554,10 @@ namespace PosBranch_Win.Reports.FinancialReports
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
-                Text = Convert.ToString(e.Row.Cells["Details"].Value)
+                Text = Convert.ToString(e.Row.Cells["Details"].Value),
+                ForeColor = e.Row.Cells["Details"].Appearance.ForeColor.IsEmpty
+                    ? SystemColors.WindowText : e.Row.Cells["Details"].Appearance.ForeColor,
+                Font = detailFont
             })
             {
                 viewer.Controls.Add(text);
