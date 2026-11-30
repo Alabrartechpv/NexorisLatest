@@ -102,7 +102,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             period.ValueChanged += (sender, e) => ApplyPeriod();
 
             category.Items.Add("", "All categories");
-            foreach (string name in new[] { "Transaction", "Payment", "Master" })
+            foreach (string name in new[] { "Transaction", "Payment", "Master", "Detail", "User", "Counter" })
                 category.Items.Add(name, name);
             PopulateOptions(branch, null, "All branches");
             PopulateOptions(user, null, "All users");
@@ -135,11 +135,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             reportGrid = new FinancialReportGrid(this, gridReport, gridFooter, () => nameof(frmactivityreport));
             reportGrid.UseMatrixFooter("Module", count => $"Total ({count:N0} activities)", null);
             gridReport.InitializeLayout += InitializeGridLayout;
-            gridReport.InitializeRow += (sender, e) =>
-            {
-                if (e.Row.Band.Index == 0)
-                    e.Row.ExpansionIndicator = ShowExpansionIndicator.Always;
-            };
+            gridReport.InitializeRow += StyleActivityRow;
             gridReport.BeforeRowExpanded += LoadRowDetails;
             gridReport.DoubleClickRow += OpenRowDetails;
             Load += async (sender, e) =>
@@ -163,6 +159,39 @@ namespace PosBranch_Win.Reports.FinancialReports
                     case Keys.F8: Preview(true); break;
                 }
             };
+        }
+
+        private static void StyleActivityRow(object sender, InitializeRowEventArgs e)
+        {
+            UltraGridRow root = e.Row.Band.Index == 0 ? e.Row : e.Row.ParentRow;
+            if (root == null || !root.Cells.Exists("ActionType"))
+                return;
+
+            string action = Convert.ToString(root.Cells["ActionType"].Value);
+            Color color;
+            switch (action)
+            {
+                case "SAVE": color = Color.FromArgb(0, 100, 46); break;
+                case "UPDATE":
+                case "REACTIVATE": color = Color.FromArgb(156, 66, 0); break;
+                case "DELETE": color = Color.FromArgb(176, 25, 36); break;
+                default: color = Color.Empty; break;
+            }
+
+            if (e.Row.Band.Index == 0)
+                e.Row.ExpansionIndicator = ShowExpansionIndicator.Always;
+
+            string[] columns = e.Row.Band.Index == 0
+                ? new[] { ActionLabelColumn, Snapshot } : new[] { "Section", "Record", "Details" };
+            foreach (string column in columns)
+            {
+                if (!e.Row.Cells.Exists(column))
+                    continue;
+
+                var appearance = e.Row.Cells[column].Appearance;
+                appearance.ForeColor = color;
+                appearance.FontData.Bold = color.IsEmpty ? DefaultableBoolean.Default : DefaultableBoolean.True;
+            }
         }
 
         private void ResetSelection()
@@ -363,8 +392,18 @@ namespace PosBranch_Win.Reports.FinancialReports
                         changes.Add(new ActivityReportText.Detail("Item details", null, document, classification));
                 }
 
+                string returnGrid = module == "Purchase Return"
+                    ? ActivityReportText.ReturnGridSnapshot(snapshot) : string.Empty;
+                bool hasReturnGrid = returnGrid.Length > 0;
+                if (hasReturnGrid)
+                    details.Rows.Add(key, "Return grid at " + (action == "SAVE" ? "save" : "update"),
+                        DBNull.Value, document, returnGrid);
+
                 foreach (ActivityReportText.Detail change in changes)
                 {
+                    if (hasReturnGrid && action == "SAVE" && change.Section == "Item line")
+                        continue;
+
                     string section = action == "SAVE" &&
                         (change.Section == "Changed" || change.Section == "Updated values")
                         ? "Save details" : change.Section;
@@ -384,11 +423,11 @@ namespace PosBranch_Win.Reports.FinancialReports
 
                 bool applicationLog = source == "Activity log" || source == "Item activity log";
                 // Use the application notes for history without snapshots, or when they can explain an edit.
-                string notes = applicationLog && changes.Count == 0
+                string notes = applicationLog && changes.Count == 0 && !hasReturnGrid
                     ? ActivityReportText.ReadLog(snapshot) : string.Empty;
                 if (!string.IsNullOrWhiteSpace(notes))
                     details.Rows.Add(key, "Recorded notes", DBNull.Value, document, notes);
-                else if (changes.Count == 0)
+                else if (changes.Count == 0 && !hasReturnGrid)
                     details.Rows.Add(key, "Activity", DBNull.Value, document, row[Snapshot]);
             }
 
@@ -417,7 +456,11 @@ namespace PosBranch_Win.Reports.FinancialReports
             int key = (int)activity[ActivityKey];
             object document = activity["DocumentNo"];
             string actionType = Convert.ToString(activity["ActionType"]);
-            if (!activity.Row.IsNull("AuditGroupId") &&
+            bool purchaseReturn = Convert.ToString(activity["Module"]) == "Purchase Return";
+            if (purchaseReturn && ActivityReportText.ReturnGridSnapshot(Convert.ToString(activity["Details"])).Length > 0)
+                return;
+
+            if (!purchaseReturn && !activity.Row.IsNull("AuditGroupId") &&
                 (actionType == "UPDATE" || activity.Row.GetChildRows(DetailsRelation)
                     .Any(detail => detail.Field<string>("Section") != "Activity")))
                 return;
@@ -463,7 +506,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                         var recorded = activity.Row.GetChildRows(DetailsRelation);
                         bool postingsRecorded = recorded.Any(detail => detail.Field<string>("Section") == "Ledger posting");
                         bool statusRecorded = recorded.Any(detail => detail.Field<string>("Section") == "Item status");
-                        var currentDetails = current.AsEnumerable().Select(ActivityReportText.CurrentDetail)
+                        var currentDetails = current.AsEnumerable().Select(row => ActivityReportText.CurrentDetail(row, purchaseReturn))
                             .Where(detail => detail != null &&
                                 !(postingsRecorded && detail.Section == "Current postings") &&
                                 !(statusRecorded && detail.Section == "Current item status"))

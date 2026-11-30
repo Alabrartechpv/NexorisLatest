@@ -46,13 +46,14 @@ BEGIN
         (N'TransporterReceiptMaster',N'TransporterReceiptDetails'),
         (N'OfficeSuppliesMaster',N'OfficeSuppliesDetails'), (N'OfficeSuppliesWithdrawMaster',N'OfficeSuppliesWithdrawDetails'),
         (N'VanSaleStockMaster',N'VanSaleStockDetails'), (N'MobileOrderMaster',N'MobileOrderDetails'),
-        (N'ManualPartyBalance',N'ManualPartyBalanceSettlement');
+        (N'ManualPartyBalance',N'ManualPartyBalanceSettlement'),
+        (N'LedgerMaster',N'LedgerDetails'), (N'LedgerMaster',N'ContactDetails'), (N'LedgerMaster',N'CardDetails');
 
     DECLARE @OperationHeaders TABLE (TableName sysname PRIMARY KEY);
     INSERT @OperationHeaders
         SELECT HeaderTable FROM @DocumentTables GROUP BY HeaderTable;
-    INSERT @OperationHeaders VALUES (N'ItemMaster'), (N'LedgerMaster'), (N'VendorMaster'),
-        (N'Vouchers'), (N'BankReconciliation');
+    INSERT @OperationHeaders VALUES (N'ItemMaster'), (N'VendorMaster'),
+        (N'Vouchers'), (N'BankReconciliation'), (N'Users');
 
     -- Match a related statement to one unambiguous header. Older audit rows have
     -- no transaction ID. Item status rules are also written by a separate repository.

@@ -193,9 +193,10 @@ INSERT @Sources VALUES
 DECLARE @Fields TABLE (ColumnName sysname PRIMARY KEY);
 INSERT @Fields VALUES
     ('Id'), ('SlNo'), ('ItemId'), ('ItemNo'), ('ItemName'), ('Description'), ('HSNCode'), ('Barcode'), ('BarCodeId'),
-    ('VoucherID'), ('LedgerId'), ('LedgerName'), ('GroupId'), ('GroupName'), ('VendorLedgerId'), ('CustomerLedgerId'),
+    ('VoucherID'), ('LedgerId'), ('LedgerName'), ('Alias'), ('OpnDebit'), ('OpnCredit'), ('CreditLimit'), ('CreditPeriod'), ('PriceLevel'), ('MaintainBillWiseDetails'), ('GroupId'), ('GroupName'), ('VendorLedgerId'), ('CustomerLedgerId'),
     ('UnitId'), ('Unit'), ('UnitName'), ('Packing'), ('Qty'), ('Quantity'), ('Free'),
     ('Cost'), ('UnitCost'), ('Rate'), ('RetailPrice'), ('WalkinPrice'), ('SPrice'),
+    ('Returnqty'), ('Returned'), ('TotalSP'), ('Reason'),
     ('OpeningStock'), ('Stock'), ('BalanceStock'), ('Available'), ('OpeningQty'), ('ClosingQty'),
     ('DiscountAmt'), ('DiscountAmount'), ('DiscountPer'), ('DiscountPercentage'), ('TaxAmt'), ('TaxPer'), ('TaxType'),
     ('SubTotal'), ('NetAmount'), ('TotalAmount'), ('TotalPrice'), ('GrandTotal'), ('Gross'),
@@ -268,6 +269,12 @@ BEGIN
         + N', CONVERT(nvarchar(100), r.' + QUOTENAME(@Document) + N'), ' + @Amount
         + N', COALESCE(CONVERT(nvarchar(2000), STUFF(CONVERT(nvarchar(max), N''   '')'
         + COALESCE(@Display, N'') + N', 1, 6, N'''')), N'''')';
+    DECLARE @AfterProjection nvarchar(max) = @Projection;
+    IF @Table=N'Users' AND COL_LENGTH(N'dbo.Users',N'Password') IS NOT NULL
+        SET @AfterProjection += N' + CASE WHEN @Action=''UPDATE'' AND EXISTS
+            (SELECT 1 FROM deleted oldUser WHERE oldUser.UserID=r.UserID
+             AND EXISTS (SELECT CONVERT(varbinary(max),oldUser.[Password]) EXCEPT SELECT CONVERT(varbinary(max),r.[Password])))
+            THEN N'' | CredentialsChanged=1'' ELSE N'''' END';
     DECLARE @ModuleSql nvarchar(max) = N'N''' + REPLACE(@Module, '''', '''''') + N'''';
     IF @Table = N'Vouchers'
         SET @ModuleSql = N'CASE UPPER(LTRIM(RTRIM(r.VoucherType)))
@@ -312,7 +319,7 @@ BEGIN
     FROM deleted r
     UNION ALL
     SELECT NEWID(), @WriteTransactionId, @WriteStatementId, @DirectVoucherEditId, @Stamp, N''' + @Category + N''', ' + @ModuleSql + N', N''' + @Table + N''', @Action, ''After'',
-           ' + @Projection + N'
+           ' + @AfterProjection + N'
     FROM inserted r;
 END;';
     EXEC sys.sp_executesql @Sql;
