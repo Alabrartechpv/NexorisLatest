@@ -332,7 +332,7 @@ BEGIN
         e.CompanyId, e.BranchId, e.FinYearId, e.UserId, e.UserName, e.CounterId, e.CounterName,
         e.Category, e.Module, e.ActionType, e.DocumentNo, e.RowVersion, e.Amount, e.Source, e.Details,
         CONVERT(uniqueidentifier,NULL) AS AuditGroupId
-    INTO #Events FROM Events e WHERE e.Category IN (N'Transaction',N'Payment',N'Master',N'Detail',N'User',N'Counter');
+    INTO #Events FROM Events e WHERE e.Category IN (N'Transaction',N'Payment',N'Master',N'User',N'Counter');
 
     -- Report real state transitions, even if an older client did not record an operator.
     -- Grouping keeps the bill allocations and ledger postings with their parent.
@@ -412,18 +412,24 @@ BEGIN
     INSERT #Events (ActivityDate, CompanyId, BranchId, FinYearId, UserId, UserName, CounterId, CounterName,
                     Category, Module, ActionType, DocumentNo, RowVersion, Amount, Source, Details, AuditGroupId)
     SELECT a.ActivityDate, a.CompanyId, a.BranchId, a.FinYearId, a.UserId, NULL, a.CounterId, NULL,
-        a.Category, CASE WHEN a.SourceTable=N'POS_ItemMasterStatusRules' THEN N'Item Master' ELSE a.Module END,
+        a.Category, CASE
+            WHEN a.SourceTable=N'POS_ItemMasterStatusRules' THEN N'Item Master'
+            WHEN a.SourceTable=N'Vouchers' AND a.Module=N'Journal Posting' THEN N'Journal'
+            WHEN a.SourceTable=N'Vouchers' AND a.Module=N'Contra Posting' THEN N'Contra'
+            ELSE a.Module END,
         COALESCE(state.ActionType, a.ActionType),
         a.DocumentNo, a.RowVersion, a.Amount, a.SourceTable, a.Details, a.EventId
     FROM #ActivityImages a
     LEFT JOIN #DocumentStateChanges state ON state.EventId=a.EventId
-    WHERE a.EventId=a.AnchorId AND a.Category IN (N'Transaction',N'Payment',N'Master',N'Detail',N'User',N'Counter')
+    WHERE a.EventId=a.AnchorId AND a.Category IN (N'Transaction',N'Payment',N'Master',N'User',N'Counter')
+      AND (a.SourceTable<>N'Vouchers' OR a.Module NOT LIKE N'% Posting'
+           OR a.Module IN (N'Journal Posting',N'Contra Posting'))
       AND
       (
           a.ActionType<>N'UPDATE' OR a.DirectVoucherEditId IS NOT NULL OR state.EventId IS NOT NULL
           OR
           (
-              a.Category IN (N'Master',N'User',N'Counter',N'Detail')
+              a.Category IN (N'Master',N'User',N'Counter')
               AND a.SourceTable NOT IN (N'ItemMaster',N'PriceSettings',N'POS_ItemMasterStatusRules',
                                         N'ItemBatch',N'CounterSessions')
               AND EXISTS
@@ -558,7 +564,7 @@ BEGIN
     (
         SELECT ActionType FROM (VALUES (N'SAVE'), (N'UPDATE'), (N'DELETE'), (N'REACTIVATE'), (N'ON FILE')) standard(ActionType)
         UNION ALL SELECT ActionType FROM dbo.POS_ActivityChange
-            WHERE CompanyId = @CompanyId AND Category IN (N'Transaction', N'Payment', N'Master', N'Detail', N'User', N'Counter')
+            WHERE CompanyId = @CompanyId AND Category IN (N'Transaction', N'Payment', N'Master', N'User', N'Counter')
         UNION ALL SELECT ActivityType FROM dbo.SalesActivityLog WHERE CompanyId = @CompanyId
         UNION ALL SELECT ActivityType FROM dbo.PurchaseActivityLog WHERE CompanyId = @CompanyId
         UNION ALL SELECT ActivityType FROM dbo.SalesReturnActivityLog WHERE CompanyId = @CompanyId
