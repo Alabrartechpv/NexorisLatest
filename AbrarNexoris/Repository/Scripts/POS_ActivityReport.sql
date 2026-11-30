@@ -69,7 +69,8 @@ BEGIN
     INTO #ActivityImages
     FROM dbo.POS_ActivityChange a
     WHERE a.ActivityDate >= @FromDate AND a.ActivityDate < @ToExclusive
-      AND a.Category IN (N'Transaction',N'Payment',N'Master',N'Detail')
+      AND a.Category IN (N'Transaction',N'Payment',N'Master',N'Detail',N'User',N'Counter')
+      AND a.SourceTable<>N'CounterSessions'
       AND (@BranchId IS NULL OR a.BranchId = @BranchId)
       AND (a.CompanyId = @CompanyId OR (a.CompanyId IS NULL AND
             (a.BranchId IS NULL OR EXISTS (SELECT 1 FROM dbo.Branches b WHERE b.Id = a.BranchId AND b.CompanyId = @CompanyId))));
@@ -125,6 +126,8 @@ BEGIN
         N'User', COALESCE(NULLIF(FormName, ''), N'User Session'), ActivityType,
         CONVERT(nvarchar(100), SessionId), NULL, NULL, N'User activity log', LEFT(ActivityDetails, 4000)
     FROM dbo.UserActivityLog WHERE CompanyId = @CompanyId AND CreatedOn >= @FromDate AND CreatedOn < @ToExclusive
+      AND (ActivityType IN (N'FormEntry',N'Login',N'Logout') OR COALESCE(FormName,N'') NOT IN
+          (N'frmItemMasterNew',N'FrmPurchase',N'frmSalesInvoice',N'frmPurchaseReturn',N'frmSalesReturn',N'Transaction'))
     UNION ALL
     SELECT ActionDate, u.CompanyID, u.BranchID, NULL, u.UserID, u.UserName, NULL, NULL,
         N'User', FormName, ActionType, DocumentNo, NULL, NULL, N'Audit trail', LEFT(Remarks, 4000)
@@ -149,13 +152,6 @@ BEGIN
     FROM dbo.LedgerDeletionArchive a
     CROSS APPLY (VALUES (DATEADD(minute, DATEDIFF(minute, GETUTCDATE(), GETDATE()), a.DeletedAtUtc))) d(ActivityDate)
     WHERE CompanyID = @CompanyId AND d.ActivityDate >= @FromDate AND d.ActivityDate < @ToExclusive
-    UNION ALL
-    SELECT h.ActivityDate, s.CompanyId, s.BranchId, s.FinYearId, s.UserId, NULL,
-        s.CounterId, s.CounterName, N'Counter', N'Counter Session', h.ActionType,
-        CONVERT(nvarchar(100), s.SessionId), NULL, NULL, N'Counter session record', NULL
-    FROM dbo.CounterSessions s
-    CROSS APPLY (VALUES (s.LoginTime, N'OPEN'), (s.CloseTime, N'CLOSE')) h(ActivityDate, ActionType)
-    WHERE s.CompanyId = @CompanyId AND h.ActivityDate >= @FromDate AND h.ActivityDate < @LegacyTo
     UNION ALL
     SELECT MAX(COALESCE(v.UserDate, v.VoucherDate)), v.CompanyId, v.BranchId, v.FinYearId,
         MAX(v.UserId), MAX(v.UserName), MAX(v.CounterId), NULL, N'Payment', m.Module,
@@ -336,7 +332,7 @@ BEGIN
         e.CompanyId, e.BranchId, e.FinYearId, e.UserId, e.UserName, e.CounterId, e.CounterName,
         e.Category, e.Module, e.ActionType, e.DocumentNo, e.RowVersion, e.Amount, e.Source, e.Details,
         CONVERT(uniqueidentifier,NULL) AS AuditGroupId
-    INTO #Events FROM Events e WHERE e.Category IN (N'Transaction',N'Payment',N'Master');
+    INTO #Events FROM Events e WHERE e.Category IN (N'Transaction',N'Payment',N'Master',N'Detail',N'User',N'Counter');
 
     -- Report real state transitions, even if an older client did not record an operator.
     -- Grouping keeps the bill allocations and ledger postings with their parent.
@@ -355,22 +351,28 @@ BEGIN
     CROSS APPLY (VALUES
     (
         CASE
-            WHEN CHARINDEX(N' | CancelFlag=1 | ', N' | '+beforeImage.Details+N' | ')>0 THEN 1
+            WHEN CHARINDEX(N' | CancelFlag=1 | ', N' | '+beforeImage.Details+N' | ')>0
+              OR CHARINDEX(N' | IsDelete=1 | ', N' | '+beforeImage.Details+N' | ')>0 THEN 1
             WHEN CHARINDEX(N' | CancelFlag=0 | ', N' | '+beforeImage.Details+N' | ')>0
-              OR CHARINDEX(N' | CancelFlag=(null) | ', N' | '+beforeImage.Details+N' | ')>0 THEN 0
+              OR CHARINDEX(N' | CancelFlag=(null) | ', N' | '+beforeImage.Details+N' | ')>0
+              OR CHARINDEX(N' | IsDelete=0 | ', N' | '+beforeImage.Details+N' | ')>0
+              OR CHARINDEX(N' | IsDelete=(null) | ', N' | '+beforeImage.Details+N' | ')>0 THEN 0
         END,
         CASE
-            WHEN CHARINDEX(N' | CancelFlag=1 | ', N' | '+afterImage.Details+N' | ')>0 THEN 1
+            WHEN CHARINDEX(N' | CancelFlag=1 | ', N' | '+afterImage.Details+N' | ')>0
+              OR CHARINDEX(N' | IsDelete=1 | ', N' | '+afterImage.Details+N' | ')>0 THEN 1
             WHEN CHARINDEX(N' | CancelFlag=0 | ', N' | '+afterImage.Details+N' | ')>0
-              OR CHARINDEX(N' | CancelFlag=(null) | ', N' | '+afterImage.Details+N' | ')>0 THEN 0
+              OR CHARINDEX(N' | CancelFlag=(null) | ', N' | '+afterImage.Details+N' | ')>0
+              OR CHARINDEX(N' | IsDelete=0 | ', N' | '+afterImage.Details+N' | ')>0
+              OR CHARINDEX(N' | IsDelete=(null) | ', N' | '+afterImage.Details+N' | ')>0 THEN 0
         END
     )) state(BeforeCancelled, AfterCancelled)
     WHERE header.EventId=header.AnchorId AND header.ActionType='UPDATE'
       AND header.DirectVoucherEditId IS NULL
-      AND header.SourceTable IN (N'VendorPaymentMaster',N'CustomerReceiptMaster',N'CreditNoteMaster',N'DebitNoteMaster',
+      AND (header.Category IN (N'Master',N'User',N'Counter') OR header.SourceTable IN (N'VendorPaymentMaster',N'CustomerReceiptMaster',N'CreditNoteMaster',N'DebitNoteMaster',
           N'TransporterReceiptMaster',N'Vouchers',N'SMaster',N'SMasterHold',N'PMaster',N'SReturnMaster',N'PReturnMaster',
           N'StockAdjustmentMaster',N'StockTransferMaster',N'POrderMaster',N'SOrderMaster',N'QuotationMaster',
-          N'DeliveryOrderMaster',N'OfficeSuppliesMaster',N'OfficeSuppliesWithdrawMaster')
+          N'DeliveryOrderMaster',N'OfficeSuppliesMaster',N'OfficeSuppliesWithdrawMaster'))
       AND state.BeforeCancelled<>state.AfterCancelled
       AND (header.SourceTable<>N'Vouchers' OR
            (header.Module NOT IN (N'Purchase Posting',N'Sales Posting',N'Vendor Payment Posting',N'Customer Receipt Posting',
@@ -415,11 +417,39 @@ BEGIN
         a.DocumentNo, a.RowVersion, a.Amount, a.SourceTable, a.Details, a.EventId
     FROM #ActivityImages a
     LEFT JOIN #DocumentStateChanges state ON state.EventId=a.EventId
-    WHERE a.EventId=a.AnchorId AND a.Category IN (N'Transaction',N'Payment',N'Master')
-      -- The form logs above are proof of direct edits. Raw UPDATE snapshots can
-      -- describe automatic posting or stock maintenance. Cancellations are deletions.
-      AND (a.ActionType<>N'UPDATE' OR a.DirectVoucherEditId IS NOT NULL OR state.EventId IS NOT NULL)
-      AND NOT EXISTS (SELECT 1 FROM #MatchedLogs m WHERE m.EventId=a.EventId);
+    WHERE a.EventId=a.AnchorId AND a.Category IN (N'Transaction',N'Payment',N'Master',N'Detail',N'User',N'Counter')
+      AND
+      (
+          a.ActionType<>N'UPDATE' OR a.DirectVoucherEditId IS NOT NULL OR state.EventId IS NOT NULL
+          OR
+          (
+              a.Category IN (N'Master',N'User',N'Counter',N'Detail')
+              AND a.SourceTable NOT IN (N'ItemMaster',N'PriceSettings',N'POS_ItemMasterStatusRules',
+                                        N'ItemBatch',N'CounterSessions')
+              AND EXISTS
+              (
+                  SELECT image.RowVersion, image.Details
+                  FROM #ActivityImages image
+                  WHERE image.AnchorId=a.EventId AND image.RowVersion IN (N'Before',N'After')
+                    AND NOT EXISTS
+                    (
+                        SELECT 1 FROM #ActivityImages other
+                        WHERE other.AnchorId=image.AnchorId AND other.SourceTable=image.SourceTable
+                          AND other.RowVersion<>image.RowVersion
+                          AND other.Details COLLATE Latin1_General_100_BIN2=image.Details COLLATE Latin1_General_100_BIN2
+                    )
+              )
+          )
+      )
+      AND NOT EXISTS (SELECT 1 FROM #MatchedLogs m WHERE m.EventId=a.EventId)
+      AND NOT EXISTS
+      (
+          SELECT 1 FROM #Events archive
+          WHERE a.SourceTable=N'LedgerMaster' AND COALESCE(state.ActionType,a.ActionType)=N'DELETE'
+            AND archive.Source=N'Ledger deletion archive' AND archive.DocumentNo=a.DocumentNo
+            AND archive.BranchId=a.BranchId
+            AND archive.ActivityDate BETWEEN DATEADD(second,-2,a.ActivityDate) AND DATEADD(second,2,a.ActivityDate)
+      );
 
     SELECT e.ActivityDate, COALESCE(NULLIF(b.BranchName, ''), CONVERT(nvarchar(20), e.BranchId), N'Shared / Unassigned') AS BranchName,
         e.Category, e.Module, activity.ActionType, e.DocumentNo,
@@ -452,7 +482,11 @@ BEGIN
     CROSS APPLY (VALUES (CASE UPPER(LTRIM(RTRIM(e.ActionType)))
         WHEN N'CANCEL' THEN N'DELETE' WHEN N'CANCELLED' THEN N'DELETE' WHEN N'DELETED' THEN N'DELETE'
         ELSE UPPER(LTRIM(RTRIM(e.ActionType))) END)) activity(ActionType)
-    WHERE (@BranchId IS NULL OR e.BranchId = @BranchId)
+    WHERE (activity.ActionType IS NULL OR REPLACE(REPLACE(REPLACE(activity.ActionType,N' ',N''),N'_',N''),N'-',N'')
+           NOT IN (N'FORMENTRY',N'LOGIN',N'LOGOUT'))
+      AND REPLACE(REPLACE(REPLACE(UPPER(COALESCE(e.Module,N'')),N' ',N''),N'_',N''),N'-',N'')
+          NOT IN (N'COUNTERSESSION',N'COUNTERSESSIONS',N'USERSESSION',N'USERSESSIONS')
+      AND (@BranchId IS NULL OR e.BranchId = @BranchId)
       AND (@UserName IS NULL OR actor.UserName = @UserName)
       AND (@CounterName IS NULL OR actor.CounterName = @CounterName)
       AND (@Category IS NULL OR e.Category = @Category)
@@ -524,7 +558,7 @@ BEGIN
     (
         SELECT ActionType FROM (VALUES (N'SAVE'), (N'UPDATE'), (N'DELETE'), (N'REACTIVATE'), (N'ON FILE')) standard(ActionType)
         UNION ALL SELECT ActionType FROM dbo.POS_ActivityChange
-            WHERE CompanyId = @CompanyId AND Category IN (N'Transaction', N'Payment', N'Master')
+            WHERE CompanyId = @CompanyId AND Category IN (N'Transaction', N'Payment', N'Master', N'Detail', N'User', N'Counter')
         UNION ALL SELECT ActivityType FROM dbo.SalesActivityLog WHERE CompanyId = @CompanyId
         UNION ALL SELECT ActivityType FROM dbo.PurchaseActivityLog WHERE CompanyId = @CompanyId
         UNION ALL SELECT ActivityType FROM dbo.SalesReturnActivityLog WHERE CompanyId = @CompanyId
@@ -534,6 +568,8 @@ BEGIN
     ) a
     WHERE NULLIF(LTRIM(RTRIM(a.ActionType)), N'') IS NOT NULL
       AND UPPER(LTRIM(RTRIM(a.ActionType))) NOT IN (N'CANCEL',N'CANCELLED',N'DELETED')
+      AND UPPER(REPLACE(REPLACE(REPLACE(a.ActionType,N' ',N''),N'_',N''),N'-',N''))
+          NOT IN (N'FORMENTRY',N'LOGIN',N'LOGOUT')
     ORDER BY ActionType;
 END;
 GO

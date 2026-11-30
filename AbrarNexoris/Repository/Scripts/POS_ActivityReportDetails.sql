@@ -355,6 +355,18 @@ BEGIN
                 ORDER BY c.column_id
                 FOR XML PATH(''),TYPE).value('.', 'nvarchar(max)');
 
+            IF @Table=N'PReturnDetails'
+            BEGIN
+                SET @Payload += N' + COALESCE(NCHAR(13)+NCHAR(10)+N''Barcode: '' +
+                    (SELECT MIN(CONVERT(nvarchar(100),p.BarCode)) FROM dbo.PriceSettings p
+                     WHERE p.CompanyId=d.CompanyId AND p.BranchId=d.BranchId AND p.FinYearId=d.FinYearId
+                       AND p.ItemId=d.ItemId AND p.UnitId=d.UnitId
+                     HAVING MIN(CONVERT(nvarchar(100),p.BarCode))=MAX(CONVERT(nvarchar(100),p.BarCode))),N'''')'
+                  + N' + COALESCE(NCHAR(13)+NCHAR(10)+N''Amount: '' +
+                    CONVERT(nvarchar(100), CASE WHEN d.TotalSP>0 THEN d.TotalSP
+                         WHEN d.Returned>0 THEN d.Cost*d.Returned ELSE d.Cost*d.Qty END),N'''')';
+            END;
+
             SELECT @RowNumber = COALESCE(NULLIF(MAX(CASE WHEN LOWER(name)=N'slno'
                     THEN N'TRY_CONVERT(bigint,d.' + QUOTENAME(name) + N')' ELSE N'' END), N''), N'CONVERT(bigint,NULL)'),
                    @HasItem = CONVERT(bit, MAX(CASE WHEN LOWER(name)=N'itemid' THEN 1 ELSE 0 END))

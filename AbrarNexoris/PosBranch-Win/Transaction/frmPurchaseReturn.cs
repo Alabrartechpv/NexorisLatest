@@ -6118,13 +6118,65 @@ namespace PosBranch_Win.Transaction
                         purchaseReturn.Paymode,
                         Convert.ToDecimal(purchaseReturn.GrandTotal),
                         activityType,
-                        $"Purchase Return No: {purchaseReturn.PReturnNo}, Vendor: {purchaseReturn.VendorName}");
+                        BuildPurchaseReturnActivityDetails(activityType, purchaseReturn));
                 }
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine("Unable to save purchase return activity log: " + ex.Message);
             }
+        }
+
+        private string BuildPurchaseReturnActivityDetails(string activityType, PReturnMaster purchaseReturn)
+        {
+            var details = new StringBuilder($"Purchase Return No: {purchaseReturn.PReturnNo}, Vendor: {purchaseReturn.VendorName}");
+            if (activityType != "SAVE" && activityType != "UPDATE")
+                return details.ToString();
+
+            var fields = new[]
+            {
+                new { Label = "Barcode", Column = "Barcode" },
+                new { Label = "Unit", Column = "Unit" },
+                new { Label = "Packing", Column = "Packing" },
+                new { Label = "Cost", Column = "Cost" },
+                new { Label = "Qty", Column = "Quantity" },
+                new { Label = "Return Qty", Column = "Returned qty" },
+                new { Label = "Reason", Column = "Reason" },
+                new { Label = "Returned", Column = "Returned" },
+                new { Label = "Amount", Column = "Amount" },
+                new { Label = "Tax Type", Column = "TaxType" },
+                new { Label = "Tax %", Column = "TaxPer" },
+                new { Label = "Tax Amount", Column = "TaxAmt" }
+            };
+            int line = 0;
+            foreach (UltraGridRow row in ultraGrid1.Rows)
+            {
+                if (!row.IsDataRow || row.IsFilteredOut || !row.Cells.Exists("SELECT") ||
+                    !(row.Cells["SELECT"].Value is bool selected) || !selected)
+                    continue;
+
+                string TextOf(string column) => row.Cells.Exists(column)
+                    ? (row.Cells[column].Text ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ')
+                    : string.Empty;
+
+                string item = TextOf("Description");
+                if (item.Length == 0)
+                    item = TextOf("ItemName");
+                if (line == 0)
+                    details.AppendLine().Append("Return grid:");
+                details.AppendLine().Append(++line).Append(". ").Append(item);
+                foreach (var field in fields)
+                {
+                    string value = TextOf(field.Column);
+                    if (field.Column == "Quantity" && value.Length == 0)
+                        value = TextOf("Qty");
+                    if (field.Column == "Returned qty" && value.Length == 0)
+                        value = TextOf("Returnqty");
+                    if (value.Length > 0)
+                        details.Append(" | ").Append(field.Label).Append(": ").Append(value);
+                }
+            }
+            return details.ToString();
         }
 
         private void ultraGrid1_InitializeLayout(object sender, Infragistics.Win.UltraWinGrid.InitializeLayoutEventArgs e)

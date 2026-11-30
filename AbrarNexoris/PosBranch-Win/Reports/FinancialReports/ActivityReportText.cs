@@ -23,6 +23,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             new Field("Barcode", "barcode"), new Field("Alternate barcode", "aliasbarcode"),
             new Field("Unit", "unit"), new Field("Pack size", "packing"),
             new Field("Qty", "qty", "quantity", "returnqty", "loadedqty", "unloadedqty"),
+            new Field("Return Qty", "returnqty"), new Field("Returned", "returned"),
             new Field("Free qty", "free"), new Field("Cost", "cost", "unitcost", "rate"),
             new Field("Price", "unitprice", "salesprice", "sellingprice", "sprice"),
             new Field("Retail price", "retailprice"), new Field("Wholesale price", "wholesaleprice"),
@@ -30,12 +31,17 @@ namespace PosBranch_Win.Reports.FinancialReports
             new Field("Stock", "stock", "available"), new Field("System stock", "systemstock"),
             new Field("Counted stock", "physicalstock"), new Field("Stock adjustment", "qtydifference"),
             new Field("Discount", "billdiscountamt", "orderdiscountamt", "discountamt", "discountamount", "disamt"),
-            new Field("Tax", "taxamt"), new Field("Tax rate", "taxper"), new Field("Rounding", "roundamount", "roundoff"),
+            new Field("Tax", "taxamt"), new Field("Tax rate", "taxper"), new Field("Tax type", "taxtype"), new Field("Rounding", "roundamount", "roundoff"),
             new Field("Total", "netamount", "grandtotal", "totalamount", "nettotal", "totalprice", "amount", "amt",
-                "paymentamount", "receiptamount", "settlementamount", "creditamount", "debitamount"),
+                "paymentamount", "receiptamount", "settlementamount", "creditamount", "debitamount", "totalsp"),
             new Field("Bill amount", "billamount"), new Field("Balance", "balanceamount", "balance"),
             new Field("Debit", "debit", "opndebit"), new Field("Credit", "credit", "opncredit"),
             new Field("Credit limit", "creditlimit"), new Field("Credit days", "creditperiod", "creditdays"),
+            new Field("Username", "username"), new Field("Access level ID", "userlevelid"),
+            new Field("Role", "rolename"), new Field("Form", "formkey", "formname"),
+            new Field("Can view", "canview"), new Field("Can add", "canadd", "isadd"),
+            new Field("Can edit", "canedit", "isedit"), new Field("Can delete", "candelete"),
+            new Field("Ledger group ID", "groupid"), new Field("Bill-wise tracking", "maintainbillwisedetails"),
             new Field("Status", "statusname", "status", "itemstatus", "orderstatus", "officesupplystatus"),
             new Field("Active", "isactive", "active"), new Field("Cancelled", "cancelflag"),
             new Field("Deleted", "isdelete", "isdeleted"), new Field("Sales blocked", "blocksale"),
@@ -95,9 +101,9 @@ namespace PosBranch_Win.Reports.FinancialReports
                 return $"{description} · Total {amount:N2}";
 
             var fields = Parse(details);
-            if (module == "Item Master")
+            if (module == "Item Master" || module == "Ledger Master" || module == "User Account")
             {
-                string name = Find(fields, "itemname", "description");
+                string name = Find(fields, "itemname", "ledgername", "username", "description");
                 if (!string.IsNullOrEmpty(name))
                     return description + " · " + name;
             }
@@ -230,23 +236,56 @@ namespace PosBranch_Win.Reports.FinancialReports
                         : image.Module == "Item Status Rule" ? "Item status"
                         : image.Module.EndsWith(" Posting", StringComparison.Ordinal) || image.Module == "General Payment" ||
                           image.Module == "General Receipt" ? "Ledger posting" : ActionLabel(image.Action);
-                    Detail detail = image.Detail(Describe(image.Values), section);
+                    string description = image.Module == "Purchase Return Detail"
+                        ? DescribeReturnLine(image.Values) : Describe(image.Values);
+                    Detail detail = image.Detail(description, section);
                     if (detail != null)
                         yield return detail;
                 }
             }
         }
 
-        internal static Detail CurrentDetail(DataRow row)
+        internal static string ReturnGridSnapshot(string notes)
+        {
+            const string marker = "\nReturn grid:";
+            int start = notes.IndexOf(marker, StringComparison.Ordinal);
+            return start < 0 ? string.Empty : notes.Substring(start + marker.Length).Trim();
+        }
+
+        internal static Detail CurrentDetail(DataRow row, bool purchaseReturn = false)
         {
             string section = Convert.ToString(row["Section"]);
             string record = Convert.ToString(row["Record"]);
             string text = Convert.ToString(row["Details"]);
             var fields = Parse(text);
-            string readable = Describe(fields, record);
+            string readable = purchaseReturn && section == "Current lines"
+                ? DescribeReturnLine(fields) : Describe(fields, record);
             if (readable.Length == 0 && fields.Count == 0)
                 readable = ReadLog(text);
             return readable.Length == 0 ? null : new Detail(section, row.Field<long?>("Line"), record, readable);
+        }
+
+        private static string DescribeReturnLine(Dictionary<string, string> fields)
+        {
+            var columns = new[]
+            {
+                new Field("Barcode", "barcode"), new Field("Unit", "unit"), new Field("Packing", "packing"),
+                new Field("Cost", "cost"), new Field("Qty", "qty"), new Field("Return Qty", "returnqty"),
+                new Field("Reason", "reason"), new Field("Returned", "returned"),
+                new Field("Amount", "amount", "totalsp"), new Field("Tax Type", "taxtype"),
+                new Field("Tax %", "taxper"), new Field("Tax Amount", "taxamt")
+            };
+            var parts = new List<string>();
+            foreach (Field column in columns)
+            {
+                string value = Find(fields, column.Keys);
+                if (value.Length == 0)
+                    continue;
+                if (column.Label == "Tax Type")
+                    value = value == "I" ? "Incl" : value == "E" ? "Excl" : value;
+                parts.Add($"{column.Label}: {DisplayValue(column.Label, value)}");
+            }
+            return string.Join(" · ", parts);
         }
 
         private static Dictionary<string, string> Parse(string text)
@@ -298,6 +337,8 @@ namespace PosBranch_Win.Reports.FinancialReports
                     changes.Add($"{field.Label} {DisplayValue(field.Label, oldValue)} → {DisplayValue(field.Label, newValue)}");
                 }
             }
+            if (Find(after, "credentialschanged") == "1" && Find(before, "credentialschanged") != "1")
+                changes.Add("Password changed");
             return string.Join(" · ", changes.Distinct());
         }
 
@@ -305,7 +346,7 @@ namespace PosBranch_Win.Reports.FinancialReports
         {
             if (string.IsNullOrEmpty(value))
                 return "—";
-            if (label == "Active" || label == "Cancelled" || label == "Deleted" || label.EndsWith(" blocked", StringComparison.Ordinal))
+            if (label == "Active" || label == "Cancelled" || label == "Deleted" || label.StartsWith("Can ", StringComparison.Ordinal) || label.EndsWith(" blocked", StringComparison.Ordinal))
             {
                 if (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase))
                     return "Yes";
@@ -378,7 +419,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                     section = "Item status";
                 else if (section == "Saved" && Module.EndsWith(" Detail", StringComparison.Ordinal))
                     section = "Item line";
-                string record = Find(Values, "itemname", "ledgername", "description");
+                string record = Find(Values, "itemname", "ledgername", "username", "description");
                 if (string.IsNullOrEmpty(record))
                     record = (Module == "Item Status Rule" ? "Item" : Module) + " " + Document;
                 long? line = long.TryParse(Find(Values, "slno"), out long number) ? number : (long?)null;
