@@ -531,7 +531,11 @@ BEGIN
               AND (@CompactSnapshots=0 OR r.ActionType IN (N'UPDATE',N'DELETE',N'REACTIVATE')
                    OR (r.ActionType=N'SAVE' AND a.RowVersion=N'After' AND
                        ((r.Module=N'Sales Invoice' AND a.SourceTable IN (N'SMaster',N'SDetails'))
-                        OR (r.Module=N'Purchase Invoice' AND a.SourceTable IN (N'PMaster',N'PDetails')))))
+                        OR (r.Module=N'Purchase Invoice' AND a.SourceTable IN (N'PMaster',N'PDetails'))
+                        OR (r.Module IN (N'General Payment',N'General Receipt') AND a.Module=r.Module
+                            AND a.SourceTable=N'Vouchers' AND a.ActionType=N'SAVE')
+                        OR (r.Module=N'Journal' AND a.SourceTable=N'Vouchers' AND a.Module=N'Journal Posting'
+                            AND a.ActionType=N'SAVE'))))
         )
         ORDER BY a.AnchorId, a.ActivityDate, a.SourceTable,
                  CASE WHEN a.RowVersion='Before' THEN 0 ELSE 1 END, a.EventId;
