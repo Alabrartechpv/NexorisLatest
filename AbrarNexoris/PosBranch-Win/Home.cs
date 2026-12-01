@@ -968,6 +968,20 @@ namespace PosBranch_Win
                     {
                         if (tab.Text == tabName)
                         {
+                            if (formToOpen is Reports.InventoryReport.frmStockValuationReport incoming &&
+                                incoming.DashboardSnapshot != null &&
+                                tab.TabPage.Controls.OfType<Reports.InventoryReport.frmStockValuationReport>().FirstOrDefault() is Reports.InventoryReport.frmStockValuationReport existing)
+                            {
+                                existing.DashboardSnapshot = incoming.DashboardSnapshot;
+                                incoming.Dispose();
+                            }
+                            else if (formToOpen is Reports.PurchaseReports.frmPurchaseReportDetails purchase &&
+                                purchase.DashboardSnapshot != null &&
+                                tab.TabPage.Controls.OfType<Reports.PurchaseReports.frmPurchaseReportDetails>().FirstOrDefault() is Reports.PurchaseReports.frmPurchaseReportDetails existingPurchase)
+                            {
+                                existingPurchase.DashboardSnapshot = purchase.DashboardSnapshot;
+                                purchase.Dispose();
+                            }
                             tabControlMain.SelectedTab = tab;
                             return;
                         }
@@ -7046,16 +7060,24 @@ namespace PosBranch_Win
 
         private void ReportNavigator_ItemClick(object sender, Infragistics.Win.UltraWinExplorerBar.ItemEventArgs e)
         {
+            SetActiveReportNavigatorItem(e.Item);
+            if (OpenNavigatorReport(e.Item.Key, e.Item.Text) && !_isReportNavigatorPinned)
+                HideReportNavigator();
+        }
+
+        private bool OpenNavigatorReport(string reportKey, string reportText)
+        {
             try
             {
-                SetActiveReportNavigatorItem(e.Item);
-
-                // Standard report items use ToolClick handler mechanisms already built
-                string keyToExecute = ResolveReportNavigatorActionKey(e.Item.Key);
+                string keyToExecute = ResolveReportNavigatorActionKey(reportKey);
                 
                 if (ultraToolbarsManager1.Tools.Exists(keyToExecute) ||
                     keyToExecute == "AuditTrail" ||
+                    keyToExecute == "ItemReport" ||
+                    keyToExecute == "StockReport" ||
                     keyToExecute == "VendorPurchaseReport" ||
+                    keyToExecute == "Purchase Details" ||
+                    keyToExecute == "PurchaseReturn" ||
                     keyToExecute == "PurchaseAuditReport" ||
                     keyToExecute == "DatewisePurchaseReport" ||
                     keyToExecute == "DatewisePurchaseReturnReport" ||
@@ -7101,14 +7123,11 @@ namespace PosBranch_Win
                 {
                     Infragistics.Win.UltraWinToolbars.ToolBase toolToExecute;
 
-                    if (!SessionContext.IsAdmin &&
-                        !SessionContext.CanView(keyToExecute == "SalesReturn" ? "salesreturnreport" : (keyToExecute == "PurchaseReturn" ? "purchasereturnreport" : keyToExecute)) &&
-                        !SessionContext.CanView(e.Item.Key) &&
-                        !SessionContext.CanView(e.Item.Text))
+                    if (!CanViewNavigatorReport(reportKey, reportText, keyToExecute))
                     {
-                        MessageBox.Show($"Access Denied: You do not have permission to access '{e.Item.Text}'.",
+                        MessageBox.Show($"Access Denied: You do not have permission to access '{reportText}'.",
                             "Access Denied", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                        return;
+                        return false;
                     }
 
                     if (ultraToolbarsManager1.Tools.Exists(keyToExecute))
@@ -7117,28 +7136,204 @@ namespace PosBranch_Win
                     }
                     else
                     {
-                        // Inventory Audit Trail is launched through the shared ToolClick
-                        // path even though it does not have its own ribbon button.
                         toolToExecute = new Infragistics.Win.UltraWinToolbars.ButtonTool(keyToExecute);
                     }
 
                     var eventArgs = new Infragistics.Win.UltraWinToolbars.ToolClickEventArgs(toolToExecute, null);
                     ultraToolbarsManager1_ToolClick_1(this, eventArgs);
+                    return true;
+                }
 
-                    // Auto-close only when the navigator is not pinned open
-                    if (!_isReportNavigatorPinned)
-                    {
-                        HideReportNavigator();
-                    }
-                }
-                else
-                {
-                    MessageBox.Show($"Report form for '{e.Item.Text}' is currently unavailable or a placeholder.", "Not Implemented", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
+                MessageBox.Show($"Report form for '{reportText}' is currently unavailable or a placeholder.",
+                    "Not Implemented", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
                 MessageBox.Show($"Error opening report: {ex.Message}");
+            }
+
+            return false;
+        }
+
+        private static bool CanViewNavigatorReport(string reportKey, string reportText, string actionKey)
+        {
+            string permissionKey = actionKey == "SalesReturn" ? "salesreturnreport"
+                : actionKey == "PurchaseReturn" ? "purchasereturnreport" : actionKey;
+            return SessionContext.IsAdmin || SessionContext.CanView(permissionKey) ||
+                SessionContext.CanView(reportKey) || SessionContext.CanView(reportText);
+        }
+
+        internal void ShowItemReportTiles(ExecutiveKpiModel dashboard)
+        {
+            ShowReportTiles("Item", dashboard);
+        }
+
+        internal void ShowReportTiles(string category, ExecutiveKpiModel dashboard)
+        {
+            ReportNavigatorDefinition selected = null;
+            var reports = ReportNavigatorDefinitions.Where(report => report.Category == category).ToArray();
+            const int columnCount = 4;
+            int rowCount = (reports.Length + columnCount - 1) / columnCount;
+
+            using (var titleFont = new Font("Segoe UI", 9F, FontStyle.Bold))
+            using (var valueFont = new Font("Segoe UI", 12F, FontStyle.Bold))
+            using (var detailFont = new Font("Segoe UI", 8F))
+            using (var dialog = new Form
+            {
+                Text = category + " Reports",
+                StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                ClientSize = new Size(832, 24 + rowCount * 102),
+                BackColor = Color.FromArgb(238, 246, 253),
+                MinimizeBox = false,
+                MaximizeBox = false,
+                ShowInTaskbar = false,
+                ShowIcon = false,
+                KeyPreview = true
+            })
+            using (var tiles = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(12),
+                ColumnCount = columnCount,
+                RowCount = rowCount
+            })
+            {
+                for (int column = 0; column < columnCount; column++)
+                    tiles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / columnCount));
+                for (int row = 0; row < rowCount; row++)
+                    tiles.RowStyles.Add(new RowStyle(SizeType.Percent, 100F / rowCount));
+
+                for (int i = 0; i < reports.Length; i++)
+                {
+                    var report = reports[i];
+                    bool canView = CanViewNavigatorReport(report.Key, report.Text, report.ActionKey);
+                    var snapshot = canView ? dashboard : null;
+                    var info = category == "Purchase"
+                        ? GetPurchaseReportTileInfo(report.Key, snapshot)
+                        : GetItemReportTileInfo(report.Key, snapshot);
+                    var tile = new Button
+                    {
+                        AccessibleName = report.Text,
+                        AccessibleDescription = string.Join(" ", new[] { info.Value, info.Detail }),
+                        Dock = DockStyle.Fill,
+                        Margin = new Padding(4),
+                        FlatStyle = FlatStyle.Flat,
+                        UseVisualStyleBackColor = false,
+                        BackColor = Color.White,
+                        Cursor = Cursors.Hand,
+                        DialogResult = DialogResult.OK
+                    };
+                    tile.FlatAppearance.BorderColor = Color.FromArgb(203, 222, 242);
+                    tile.FlatAppearance.MouseOverBackColor = Color.FromArgb(225, 241, 254);
+                    tile.FlatAppearance.MouseDownBackColor = Color.FromArgb(210, 232, 250);
+                    tile.Paint += (sender, e) =>
+                    {
+                        using (var bar = new SolidBrush(info.Accent))
+                            e.Graphics.FillRectangle(bar, 1, 1, tile.ClientSize.Width - 2, 3);
+
+                        int width = tile.ClientSize.Width - 20;
+                        var flags = TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+                        TextRenderer.DrawText(e.Graphics, report.Text, titleFont,
+                            new Rectangle(10, 9, width, 33), Color.FromArgb(60, 75, 95), flags);
+                        if (!string.IsNullOrEmpty(info.Value))
+                            TextRenderer.DrawText(e.Graphics, info.Value, valueFont,
+                                new Rectangle(10, 42, width, 23), Color.FromArgb(12, 30, 58),
+                                TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                        TextRenderer.DrawText(e.Graphics, info.Detail, detailFont,
+                            new Rectangle(10, string.IsNullOrEmpty(info.Value) ? 43 : 67, width, 26),
+                            Color.FromArgb(81, 101, 123), flags);
+                    };
+                    tile.Click += (sender, e) => selected = report;
+                    tiles.Controls.Add(tile, i % columnCount, i / columnCount);
+                }
+
+                dialog.Controls.Add(tiles);
+                dialog.KeyDown += (sender, e) =>
+                {
+                    if (e.KeyCode == Keys.Escape)
+                        dialog.DialogResult = DialogResult.Cancel;
+                };
+
+                if (dialog.ShowDialog(this) != DialogResult.OK || selected == null)
+                    return;
+            }
+
+            OpenNavigatorReport(selected.Key, selected.Text);
+        }
+
+        private static (Color Accent, string Value, string Detail) GetPurchaseReportTileInfo(string key, ExecutiveKpiModel dashboard)
+        {
+            var blue = Color.FromArgb(41, 128, 185);
+            var amber = Color.FromArgb(230, 126, 34);
+            var purple = Color.FromArgb(143, 77, 179);
+            var teal = Color.FromArgb(22, 160, 133);
+            var culture = System.Globalization.CultureInfo.GetCultureInfo("en-IN");
+            string Money(decimal value) => value.ToString("C2", culture);
+
+            switch (key)
+            {
+                case "Purchase Details":
+                    return (blue, dashboard == null ? null : Money(dashboard.TotalPurchases),
+                        dashboard == null ? "Purchase invoices and item lines" : $"{dashboard.TotalPurchasesBillCount:N0} purchase bills");
+                case "PurchaseAuditReport":
+                    return (purple, null, "Review purchase invoice activity");
+                case "PurchaseReturnReport":
+                    return (amber, dashboard == null ? null : Money(dashboard.TotalPurchaseReturn),
+                        dashboard == null ? "Purchase returns and item lines" : $"{dashboard.TotalPurchaseReturnCount:N0} purchase returns");
+                case "PurchaseReturnAuditReport":
+                    return (purple, null, "Review purchase return activity");
+                case "VendorPurchaseReport":
+                    return (blue, null, "Review purchases by vendor");
+                case "DatewisePurchaseReport":
+                    return (teal, null, "Compare purchase activity by date");
+                case "DatewisePurchaseReturnReport":
+                    return (amber, null, "Track purchase returns by date");
+                default:
+                    return (teal, dashboard == null ? null : Money(dashboard.VendorPaymentsCompleted),
+                        "Review vendor payments by date");
+            }
+        }
+
+        private static (Color Accent, string Value, string Detail) GetItemReportTileInfo(string key, ExecutiveKpiModel dashboard)
+        {
+            var blue = Color.FromArgb(41, 128, 185);
+            var green = Color.FromArgb(39, 174, 96);
+            var amber = Color.FromArgb(230, 126, 34);
+            var purple = Color.FromArgb(143, 77, 179);
+            var teal = Color.FromArgb(22, 160, 133);
+            var culture = System.Globalization.CultureInfo.GetCultureInfo("en-IN");
+            string Money(decimal value) => (value < 0 ? "-₹ " : "₹ ") + Math.Abs(value).ToString("N2", culture);
+
+            switch (key)
+            {
+                case "StockListingReport":
+                    return (blue, dashboard == null ? null : $"{dashboard.TotalStockItemCount:N0} items in stock",
+                        dashboard == null ? "Stock quantities by item and unit" : $"{dashboard.TotalStockQuantity:N2} units in stock");
+                case "ItemReport":
+                    return (blue, null, "Item details, barcodes and units");
+                case "StockReportAdv":
+                    return (teal, dashboard == null ? null : $"{dashboard.NegativeStockItemCount:N0} negative stock items",
+                        "Stock balances and valuation breakdown");
+                case "AuditTrail":
+                    return (purple, null, "Trace stock movements and item transactions");
+                case "StockValuationReport":
+                    return (green, dashboard == null ? null : Money(dashboard.TotalStockCostValue),
+                        dashboard == null ? "Stock value at cost and retail" : $"At cost · Retail {Money(dashboard.TotalStockRetailValue)}");
+                case "LowStockAlertReport":
+                    return (amber, dashboard == null ? null : $"{dashboard.LowStockAlertCount:N0} items",
+                        "Stock below the minimum level");
+                case "StockAdjustmentReport":
+                    return (purple, dashboard == null ? null : $"{dashboard.StockAdjustmentCount:N0} adjustments",
+                        "Stock additions and deductions");
+                case "StockAdjustmentAuditReport":
+                    return (purple, null, "Review stock adjustment records");
+                case "DatewiseStockAdjustmentReport":
+                    return (teal, null, "Compare stock adjustments by date");
+                case "DatewiseItemStockReport":
+                    return (teal, null, "Track item stock balances by date");
+                default:
+                    return (amber, null, "Find items with no recent movement");
             }
         }
 

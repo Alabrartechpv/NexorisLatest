@@ -1022,8 +1022,8 @@ namespace PosBranch_Win.Dashboard
                         title = "Sales Profit Report";
                         break;
                     case "PurchaseDetailsReport":
-                        formToOpen = new Reports.PurchaseReports.frmPurchaseReportDetails();
-                        title = "Purchase Details Report";
+                        formToOpen = new Reports.PurchaseReports.frmPurchaseReportDetails { DashboardSnapshot = _model };
+                        title = "Purchase Details";
                         break;
                     case "DatewisePurchaseReturnReport":
                         formToOpen = new Reports.PurchaseReports.frmdatewisepurchasereturnreport();
@@ -1079,6 +1079,9 @@ namespace PosBranch_Win.Dashboard
 
                 if (formToOpen != null)
                 {
+                    if (formToOpen is Reports.InventoryReport.frmStockValuationReport valuation)
+                        valuation.DashboardSnapshot = _model;
+
                     if (_openFormInTab != null)
                     {
                         _openFormInTab(formToOpen, title);

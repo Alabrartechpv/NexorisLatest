@@ -301,6 +301,13 @@ namespace PosBranch_Win.Reports.FinancialReports
                 return ReadLog(notes);
 
             var fields = Parse(notes);
+            if (module == "General Payment")
+            {
+                // The payment form stores its Description in the voucher Narration field.
+                string description = Find(fields, "narration");
+                return description.Length > 0 ? description : Summary("SAVE", module, notes, amount);
+            }
+
             string summary = SummarizeValues(fields, "Saved", null);
             return summary.Length > 0 ? summary : Summary("SAVE", module, notes, amount);
         }
