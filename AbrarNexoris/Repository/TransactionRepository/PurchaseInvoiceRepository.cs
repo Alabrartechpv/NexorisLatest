@@ -315,7 +315,7 @@ namespace Repository.TransactionRepository
 
                             // If user ONLY changed Qty during purchase, keep Txt_UnitCost unchanged; if user changed Cost, update to Weighted Average Cost
                             UpdateItemMasterCostOnPurchase(objPricesettingsStock.ItemID, existingBaseCost, gridUnitCost, calculatedAvgCost, trans);
-                        }asd
+                        }
                         catch (Exception ex)
                         {
                             System.Diagnostics.Debug.WriteLine("Error processing row " + i + ": " + ex.Message);
