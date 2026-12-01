@@ -317,6 +317,13 @@ BEGIN
         + N', CONVERT(nvarchar(100), r.' + QUOTENAME(@Document) + N'), ' + @Amount
         + N', N''SnapshotEncoding=1'''+ COALESCE(@Display, N'');
     DECLARE @AfterProjection nvarchar(max) = @Projection;
+    IF @Table=N'Vouchers'
+        SET @AfterProjection += N' + CASE WHEN @Action=''SAVE'' AND @JournalNarration IS NOT NULL
+                AND UPPER(LTRIM(RTRIM(r.VoucherType)))=N''JOURNAL''
+            THEN N'' | JournalNarration=#'' + REPLACE(REPLACE(REPLACE(REPLACE(
+                @JournalNarration,
+                N''%'',N''%25''),N''|'',N''%7C''),NCHAR(13),N''%0D''),NCHAR(10),N''%0A'')
+            ELSE N'''' END';
     IF @Table=N'Users' AND COL_LENGTH(N'dbo.Users',N'Password') IS NOT NULL
         SET @AfterProjection += N' + CASE WHEN @Action=''UPDATE'' AND EXISTS
             (SELECT 1 FROM deleted oldUser WHERE oldUser.UserID=r.UserID
@@ -357,6 +364,11 @@ BEGIN
     DECLARE @WriteTransactionId bigint, @WriteStatementId uniqueidentifier = NEWID();
     IF HAS_PERMS_BY_NAME(NULL, NULL, ''VIEW SERVER STATE'') = 1
         SELECT @WriteTransactionId = transaction_id FROM sys.dm_tran_current_transaction;
+
+    DECLARE @JournalNarration nvarchar(max);
+    ' + CASE WHEN @Table=N'Vouchers' THEN N'
+    IF @Action=''SAVE'' AND OBJECT_ID(N''tempdb..#POS_JournalSave'') IS NOT NULL
+        SELECT @WriteStatementId=SaveId, @JournalNarration=Narration FROM #POS_JournalSave;' ELSE N'' END + N'
 
     INSERT dbo.POS_ActivityChange
         (EventId, WriteTransactionId, WriteStatementId, DirectVoucherEditId, ActivityDate, Category, Module, SourceTable, ActionType, RowVersion,

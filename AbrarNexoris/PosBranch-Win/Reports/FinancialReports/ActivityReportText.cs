@@ -301,15 +301,65 @@ namespace PosBranch_Win.Reports.FinancialReports
                 return ReadLog(notes);
 
             var fields = Parse(notes);
-            if (module == "General Payment")
+            if (module == "Journal")
+                return SavedJournal(fields, captured);
+
+            if (module == "General Payment" || module == "General Receipt")
             {
-                // The payment form stores its Description in the voucher Narration field.
+                // The cash/bank posting carries the full voucher total on one line.
+                string totalField = module == "General Payment" ? "credit" : "debit";
+                var postings = captured.Where(row => Convert.ToString(row["Module"]) == module &&
+                    Convert.ToString(row["ActionType"]) == "SAVE" && Convert.ToString(row["RowVersion"]) == "After")
+                    .Select(row => Parse(Convert.ToString(row["Details"])));
+                decimal? total = postings.Concat(new[] { fields })
+                    .Select(posting => decimal.TryParse(Find(posting, totalField), NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out decimal value) && value > 0 ? (decimal?)value : null)
+                    .Max();
+
                 string description = Find(fields, "narration");
-                return description.Length > 0 ? description : Summary("SAVE", module, notes, amount);
+                object voucherAmount = total.HasValue ? (object)total.Value : amount;
+                string amountLabel = module == "General Receipt" ? "Received" : "Amount";
+                string amountText = voucherAmount == null || voucherAmount == DBNull.Value
+                    ? string.Empty : $"{amountLabel} {voucherAmount:N2}";
+                if (description.Length == 0)
+                    return amountText.Length > 0 ? amountText : "Saved";
+                return amountText.Length > 0 ? amountText + " · " + description : description;
             }
 
             string summary = SummarizeValues(fields, "Saved", null);
             return summary.Length > 0 ? summary : Summary("SAVE", module, notes, amount);
+        }
+
+        private static string SavedJournal(Dictionary<string, string> fields, IEnumerable<DataRow> captured)
+        {
+            var postings = captured
+                .Where(row => Convert.ToString(row["Module"]) == "Journal Posting" &&
+                    Convert.ToString(row["ActionType"]) == "SAVE" && Convert.ToString(row["RowVersion"]) == "After")
+                .Select(row => Parse(Convert.ToString(row["Details"]))).ToList();
+            if (postings.Count == 0)
+                postings.Add(fields);
+
+            decimal Total(string key) => postings.Sum(posting => decimal.TryParse(Find(posting, key),
+                NumberStyles.Float, CultureInfo.InvariantCulture, out decimal value) ? value : 0m);
+
+            string mainNarration = Find(fields, "journalnarration");
+            string narration = mainNarration.StartsWith("#", StringComparison.Ordinal)
+                ? mainNarration.Substring(1)
+                : Find(postings.OrderBy(posting => int.TryParse(Find(posting, "slno"), out int line)
+                    ? line : int.MaxValue).First(), "narration");
+
+            decimal debit = Total("debit");
+            decimal credit = Total("credit");
+            var parts = new List<string>();
+            if (debit != 0 || credit != 0)
+            {
+                string debitText = debit != 0 ? debit.ToString("N2") : "—";
+                string creditText = credit != 0 ? credit.ToString("N2") : "—";
+                parts.Add($"Debit {debitText} - Credit {creditText}");
+            }
+            if (narration.Length > 0)
+                parts.Add(narration);
+            return parts.Count > 0 ? string.Join(" - ", parts) : "Saved";
         }
 
         internal static IEnumerable<Detail> SavedInvoice(string module, string notes, IEnumerable<DataRow> captured, object total)
