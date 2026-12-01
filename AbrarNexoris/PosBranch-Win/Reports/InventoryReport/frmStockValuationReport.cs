@@ -82,6 +82,8 @@ namespace PosBranch_Win.Reports.InventoryReport
         // ════════════════════════════════════════════════════════════
         private string _initialStockFilter = "Positive Stock";
 
+        internal ExecutiveKpiModel DashboardSnapshot { get; set; }
+
         public frmStockValuationReport() : this("Positive Stock")
         {
         }
@@ -1400,6 +1402,22 @@ namespace PosBranch_Win.Reports.InventoryReport
             StyleButton(btnExport);
             StyleButton(btnPrint);
             StyleButton(btnClose);
+
+            var reports = new Infragistics.Win.Misc.UltraButton
+            {
+                Name = "btnReports",
+                Text = "Reports",
+                Size = new Size(108, 28),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Cursor = Cursors.Hand
+            };
+            var filters = panelFilters.ClientArea;
+            reports.Location = new Point(filters.ClientSize.Width - reports.Width - 16, 13);
+            StyleButton(reports);
+            reports.Appearance.FontData.Bold = DefaultableBoolean.True;
+            reports.Click += (sender, e) => Application.OpenForms.OfType<Home>().FirstOrDefault()?.ShowItemReportTiles(DashboardSnapshot);
+            filters.Controls.Add(reports);
+            reports.BringToFront();
         }
 
         private static void StyleButton(Infragistics.Win.Misc.UltraButton btn)

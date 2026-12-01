@@ -108,10 +108,26 @@ namespace PosBranch_Win.Reports.PurchaseReports
         #endregion
 
         #region Constructor
+        internal ExecutiveKpiModel DashboardSnapshot { get; set; }
+
         public frmPurchaseReportDetails()
         {
             InitializeComponent();
             InitializeForm();
+
+            var reports = new Infragistics.Win.Misc.UltraButton
+            {
+                Name = "btnReports",
+                Text = "Reports",
+                Size = new Size(108, btnToggleSelection.Height),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Cursor = Cursors.Hand
+            };
+            reports.Location = new Point(btnToggleSelection.Left - reports.Width - 8, btnToggleSelection.Top);
+            StyleClassicButton(reports);
+            reports.Appearance.FontData.Bold = DefaultableBoolean.True;
+            reports.Click += (sender, e) => Application.OpenForms.OfType<Home>().FirstOrDefault()?.ShowReportTiles("Purchase", DashboardSnapshot);
+            ultraPanelAction.ClientArea.Controls.Add(reports);
         }
         #endregion
 
