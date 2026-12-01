@@ -74,7 +74,9 @@ BEGIN
           AND (h.WriteTransactionId = d.WriteTransactionId OR
                ((h.WriteTransactionId IS NULL OR d.WriteTransactionId IS NULL
                  OR (d.SourceTable=N'POS_ItemMasterStatusRules' AND h.SourceTable=N'ItemMaster'
-                     AND d.DocumentNo=h.DocumentNo))
+                     AND d.DocumentNo=h.DocumentNo)
+                 OR (d.SourceTable=N'SPaymentDetails' AND h.SourceTable=N'SMaster'
+                     AND d.DocumentNo=h.DocumentNo AND d.UserId IS NOT NULL AND d.CounterId IS NOT NULL))
                 AND h.ActivityDate BETWEEN DATEADD(millisecond,-1000,d.ActivityDate) AND DATEADD(millisecond,1000,d.ActivityDate)))
         WHERE
             (d.ActionType='UPDATE' AND d.DirectVoucherEditId IS NULL

@@ -21,10 +21,8 @@ namespace PosBranch_Win.Reports.FinancialReports
     public class frmactivityreport : Form
     {
         internal const string Title = "Activity Report";
-        private const string ActivityTable = "Activity";
-        private const string DetailsRelation = "ActivityDetails";
-        private const string ActivityKey = "ActivityKey";
         private const string Snapshot = "Snapshot";
+        private const string ChangesColumn = "Changes";
         private const string ActionLabelColumn = "ActionLabel";
         private enum ReportPeriod
         {
@@ -48,8 +46,7 @@ namespace PosBranch_Win.Reports.FinancialReports
         private readonly UltraGrid gridReport = new UltraGrid { Name = "gridReport", Dock = DockStyle.Fill };
         private readonly UltraPanel gridFooter = new UltraPanel { Dock = DockStyle.Bottom };
         private readonly FinancialReportGrid reportGrid;
-        private readonly HashSet<DataRow> requestedDetails = new HashSet<DataRow>();
-        private DataSet activityData;
+        private DataTable activityData;
         private string loadedSelection;
         private bool loading;
 
@@ -136,7 +133,6 @@ namespace PosBranch_Win.Reports.FinancialReports
             reportGrid.UseMatrixFooter("Module", count => $"Total ({count:N0} activities)", null);
             gridReport.InitializeLayout += InitializeGridLayout;
             gridReport.InitializeRow += StyleActivityRow;
-            gridReport.BeforeRowExpanded += LoadRowDetails;
             gridReport.DoubleClickRow += OpenRowDetails;
             Load += async (sender, e) =>
             {
@@ -163,11 +159,10 @@ namespace PosBranch_Win.Reports.FinancialReports
 
         private static void StyleActivityRow(object sender, InitializeRowEventArgs e)
         {
-            UltraGridRow root = e.Row.Band.Index == 0 ? e.Row : e.Row.ParentRow;
-            if (root == null || !root.Cells.Exists("ActionType"))
+            if (!e.Row.Cells.Exists("ActionType"))
                 return;
 
-            string action = Convert.ToString(root.Cells["ActionType"].Value);
+            string action = Convert.ToString(e.Row.Cells["ActionType"].Value);
             Color color;
             switch (action)
             {
@@ -178,11 +173,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                 default: color = Color.Empty; break;
             }
 
-            if (e.Row.Band.Index == 0)
-                e.Row.ExpansionIndicator = ShowExpansionIndicator.Always;
-
-            string[] columns = e.Row.Band.Index == 0
-                ? new[] { ActionLabelColumn, Snapshot } : new[] { "Section", "Record", "Details" };
+            string[] columns = { ActionLabelColumn, Snapshot, ChangesColumn };
             foreach (string column in columns)
             {
                 if (!e.Row.Cells.Exists(column))
@@ -275,7 +266,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             string selection = $"{dateCaption} | {branch.Text} | {category.Text} | {action.Text}";
             loading = UseWaitCursor = true;
             DataSet filters = null;
-            DataSet newData = null;
+            DataTable newData = null;
 
             try
             {
@@ -303,11 +294,10 @@ namespace PosBranch_Win.Reports.FinancialReports
                     PopulateOptions(action, filters.Tables[3], "All actions", ActivityReportText.ActionLabel);
                 }
 
-                DataSet previous = activityData;
+                DataTable previous = activityData;
                 activityData = newData;
-                requestedDetails.Clear();
                 newData = null;
-                gridReport.SetDataBinding(activityData, ActivityTable);
+                gridReport.DataSource = activityData;
                 reportGrid.DataBound();
                 loadedSelection = selection;
                 previous?.Dispose();
@@ -345,206 +335,104 @@ namespace PosBranch_Win.Reports.FinancialReports
             editor.Value = editor.Items.Cast<ValueListItem>().Any(item => Equals(item.DataValue, selected)) ? selected : "";
         }
 
-        private static DataSet AddActivityDetails(DataSet result)
+        private static DataTable AddActivityDetails(DataSet result)
         {
             DataTable rows = result.Tables[0];
             var images = result.Tables[1].AsEnumerable().ToLookup(row => row.Field<Guid>("AnchorId"));
             result.Tables.Remove(rows);
-            rows.TableName = ActivityTable;
-            rows.Columns.Add(ActivityKey, typeof(int));
             rows.Columns.Add(Snapshot, typeof(string));
+            rows.Columns.Add(ChangesColumn, typeof(string));
             rows.Columns.Add(ActionLabelColumn, typeof(string));
-            var details = new DataTable("ActivityDetail");
-            details.Columns.Add(ActivityKey, typeof(int));
-            details.Columns.Add("Section", typeof(string));
-            details.Columns.Add("Line", typeof(long));
-            details.Columns.Add("Record", typeof(string));
-            details.Columns.Add("Details", typeof(string));
 
-            int key = 0;
+            rows.BeginLoadData();
             foreach (DataRow row in rows.Rows)
             {
-                row[ActivityKey] = ++key;
                 string module = Convert.ToString(row["Module"]);
                 string action = Convert.ToString(row["ActionType"]);
                 string source = Convert.ToString(row["Source"]);
-                string snapshot = Convert.ToString(row["Details"]);
+                string notes = Convert.ToString(row["Details"]);
                 string document = $"{module} {row["DocumentNo"]}".Trim();
                 row[ActionLabelColumn] = ActivityReportText.ActionLabel(action);
-                row[Snapshot] = ActivityReportText.Summary(action, module, snapshot, row["Amount"]);
-                if (source == "POS_ItemMasterStatusRules")
-                    row[Snapshot] = $"{row[ActionLabelColumn]} · Item status";
 
                 IEnumerable<DataRow> captured = row["AuditGroupId"] is Guid group
                     ? images[group] : Enumerable.Empty<DataRow>();
-                var changes = ActivityReportText.CapturedChanges(captured).ToList();
-
-                if (module == "Item Master" && action == "SAVE")
+                if (action == "SAVE")
                 {
-                    var savedDetails = ActivityReportText.SavedItemDetails(snapshot, captured, document);
-                    if (savedDetails != null)
-                        changes.Insert(0, savedDetails);
-                }
-                else if (source == "Item activity log" && action == "UPDATE")
-                {
-                    string classification = ActivityReportText.ItemClassificationChanges(snapshot);
-                    if (classification.Length > 0)
-                        changes.Add(new ActivityReportText.Detail("Item details", null, document, classification));
+                    row[Snapshot] = ActivityReportText.SavedForm(module, notes, captured, row["Amount"]);
+                    continue;
                 }
 
-                string returnGrid = module == "Purchase Return"
-                    ? ActivityReportText.ReturnGridSnapshot(snapshot) : string.Empty;
-                bool hasReturnGrid = returnGrid.Length > 0;
-                if (hasReturnGrid)
-                    details.Rows.Add(key, "Return grid at " + (action == "SAVE" ? "save" : "update"),
-                        DBNull.Value, document, returnGrid);
-
-                foreach (ActivityReportText.Detail change in changes)
+                if (action != "UPDATE" && action != "REACTIVATE" && action != "DELETE")
                 {
-                    if (hasReturnGrid && action == "SAVE" && change.Section == "Item line")
-                        continue;
-
-                    string section = action == "SAVE" &&
-                        (change.Section == "Changed" || change.Section == "Updated values")
-                        ? "Save details" : change.Section;
-                    AddDetail(details, key, change, section);
+                    row[Snapshot] = ActivityReportText.Summary(action, module, notes, row["Amount"]);
+                    continue;
                 }
 
-                if (action == "DELETE" && changes.Any(change => change.Text.Contains("Cancelled No → Yes")))
-                    row[Snapshot] = $"{row[Snapshot]} · Cancelled";
+                bool documentEdit = ActivityReportText.IsInvoice(module) ||
+                    module == "Sales Return" || module == "Purchase Return";
+                var changes = action == "UPDATE" && documentEdit && source == "Activity log"
+                    ? ActivityReportText.FormEdits(notes, document).ToList()
+                    : new List<ActivityReportText.Detail>();
+                if (changes.Count == 0)
+                    changes.AddRange(ActivityReportText.CapturedChanges(captured,
+                        action == "UPDATE" ? module : null, action == "UPDATE" && documentEdit));
 
-                if (action == "UPDATE")
+                if (action == "UPDATE" && source == "Item activity log")
                 {
-                    string summary = string.Join(" · ", changes.SelectMany(change => change.Text.Split(new[] { Environment.NewLine, " · " }, StringSplitOptions.None))
-                        .Where(line => line.Contains(" → ")).Take(2));
-                    if (summary.Length > 0)
-                        row[Snapshot] = summary;
-                }
-
-                bool applicationLog = source == "Activity log" || source == "Item activity log";
-                // Use the application notes for history without snapshots, or when they can explain an edit.
-                string notes = applicationLog && changes.Count == 0 && !hasReturnGrid
-                    ? ActivityReportText.ReadLog(snapshot) : string.Empty;
-                if (!string.IsNullOrWhiteSpace(notes))
-                    details.Rows.Add(key, "Recorded notes", DBNull.Value, document, notes);
-                else if (changes.Count == 0 && !hasReturnGrid)
-                    details.Rows.Add(key, "Activity", DBNull.Value, document, row[Snapshot]);
-            }
-
-            var data = new DataSet();
-            data.Tables.Add(rows);
-            data.Tables.Add(details);
-            data.Relations.Add(DetailsRelation, rows.Columns[ActivityKey], details.Columns[ActivityKey], false);
-            return data;
-        }
-
-        private static void AddDetail(DataTable table, int key, ActivityReportText.Detail detail, string section = null)
-        {
-            table.Rows.Add(key, section ?? detail.Section, (object)detail.Line ?? DBNull.Value, detail.Record, detail.Text);
-        }
-
-        private async void LoadRowDetails(object sender, CancelableRowEventArgs e)
-        {
-            if (e.Row.Band.Index != 0 || !(e.Row.ListObject is DataRowView activity))
-                return;
-
-            DataSet dataset = activity.Row.Table.DataSet;
-            if (!ReferenceEquals(dataset, activityData))
-                return;
-
-            DataTable detailRows = dataset.Relations[DetailsRelation].ChildTable;
-            int key = (int)activity[ActivityKey];
-            object document = activity["DocumentNo"];
-            string actionType = Convert.ToString(activity["ActionType"]);
-            bool purchaseReturn = Convert.ToString(activity["Module"]) == "Purchase Return";
-            if (purchaseReturn && ActivityReportText.ReturnGridSnapshot(Convert.ToString(activity["Details"])).Length > 0)
-                return;
-
-            if (!purchaseReturn && !activity.Row.IsNull("AuditGroupId") &&
-                (actionType == "UPDATE" || activity.Row.GetChildRows(DetailsRelation)
-                    .Any(detail => detail.Field<string>("Section") != "Activity")))
-                return;
-
-            if (!requestedDetails.Add(activity.Row))
-                return;
-
-            DataRow status = activity.Row.GetChildRows(DetailsRelation)
-                .FirstOrDefault(row => (string)row["Section"] == "Lookup failed");
-            if (status == null)
-                status = detailRows.Rows.Add(key, "Bill details", DBNull.Value, document, "Loading...");
-            else
-            {
-                status["Section"] = "Bill details";
-                status["Details"] = "Loading...";
-            }
-            string module = Convert.ToString(activity["Module"]);
-            string source = Convert.ToString(activity["Source"]);
-            string docNo = Convert.ToString(document);
-            DateTime activityDate = (DateTime)activity["ActivityDate"];
-            int? branchId = activity.Row.Field<int?>("EventBranchId");
-            int? finYearId = activity.Row.Field<int?>("EventFinYearId");
-            int? counterId = activity.Row.Field<int?>("EventCounterId");
-
-            try
-            {
-                using (DataTable current = await Task.Run(() =>
-                {
-                    using (var repository = new ActivityReportRepository())
-                        return repository.GetDetails(branchId, finYearId, counterId, module, docNo, source,
-                            actionType, activityDate);
-                }))
-                {
-                    if (IsDisposed || Disposing || !ReferenceEquals(dataset, activityData))
-                        return;
-
-                    if (current.Rows.Count == 0)
-                    {
-                        status["Details"] = "No matching bill or record is available on file.";
-                    }
+                    if (changes.Count == 0)
+                        changes.AddRange(ActivityReportText.FormEdits(notes, document));
                     else
                     {
-                        var recorded = activity.Row.GetChildRows(DetailsRelation);
-                        bool postingsRecorded = recorded.Any(detail => detail.Field<string>("Section") == "Ledger posting");
-                        bool statusRecorded = recorded.Any(detail => detail.Field<string>("Section") == "Item status");
-                        var currentDetails = current.AsEnumerable().Select(row => ActivityReportText.CurrentDetail(row, purchaseReturn))
-                            .Where(detail => detail != null &&
-                                !(postingsRecorded && detail.Section == "Current postings") &&
-                                !(statusRecorded && detail.Section == "Current item status"))
-                            .GroupBy(detail => detail.Key).Select(group => group.First());
-                        foreach (ActivityReportText.Detail detail in currentDetails)
-                            AddDetail(detailRows, key, detail);
-                        detailRows.Rows.Remove(status);
+                        string classification = ActivityReportText.ItemClassificationChanges(notes);
+                        if (classification.Length > 0)
+                            changes.Add(new ActivityReportText.Detail("Item details", null, document, classification));
                     }
+
+                    foreach (var unit in ActivityReportText.ItemUnitChanges(notes))
+                        if (!changes.Any(change => change.UnitAdded == unit.UnitAdded &&
+                            string.Equals(change.Record, unit.Record, StringComparison.OrdinalIgnoreCase)))
+                            changes.Add(unit);
                 }
+
+                string itemName = action == "UPDATE" && module == "Item Master"
+                    ? ActivityReportText.ItemNameAtUpdate(notes, source == "Item activity log", captured)
+                    : string.Empty;
+                string changeText = string.Join(Environment.NewLine, changes.Select(change =>
+                    change.UnitAdded.HasValue ||
+                    string.Equals(change.Record, document, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(change.Record, itemName, StringComparison.OrdinalIgnoreCase)
+                        ? change.Text : $"{change.Record} — {change.Text}").Distinct());
+                if (itemName.Length > 0 && changeText.Length > 0)
+                    changeText = $"{itemName} — {changeText}";
+
+                row[Snapshot] = changeText.Length > 0 ? changeText : action == "UPDATE"
+                    ? "No field changes recorded." : ActivityReportText.Summary(action, module, notes, row["Amount"]);
+                if (action != "DELETE")
+                    row[ChangesColumn] = ActivityReportText.ShortDetailText(changeText);
             }
-            catch (Exception ex)
-            {
-                if (!IsDisposed && !Disposing && ReferenceEquals(dataset, activityData))
-                {
-                    requestedDetails.Remove(activity.Row);
-                    status["Section"] = "Lookup failed";
-                    status["Details"] = "Couldn’t load the record. Reopen this row to try again.";
-                    System.Diagnostics.Debug.WriteLine(ex);
-                }
-            }
+            rows.EndLoadData();
+            return rows;
         }
 
         private void OpenRowDetails(object sender, DoubleClickRowEventArgs e)
         {
-            if (e.Row == null || !e.Row.IsDataRow)
+            UltraGridCell cell = gridReport.ActiveCell;
+            if (e.Row == null || !e.Row.IsDataRow || cell == null || cell.Row != e.Row ||
+                (cell.Column.Key != Snapshot && cell.Column.Key != ChangesColumn))
                 return;
 
-            if (e.Row.Band.Index == 0)
-            {
-                e.Row.Expanded = !e.Row.Expanded;
-                return;
-            }
+            string value = Convert.ToString(e.Row.Cells[Snapshot].Value);
+            if (!string.IsNullOrWhiteSpace(value))
+                ShowActivityText(cell.Column.Header.Caption, value, cell);
+        }
 
-            using (var detailFont = new Font(Font, e.Row.Cells["Details"].Appearance.FontData.Bold == DefaultableBoolean.True
+        private void ShowActivityText(string title, string value, UltraGridCell styledCell)
+        {
+            using (var detailFont = new Font(Font, styledCell.Appearance.FontData.Bold == DefaultableBoolean.True
                 ? FontStyle.Bold : FontStyle.Regular))
             using (var viewer = new Form
             {
-                Text = Convert.ToString(e.Row.Cells["Section"].Value),
+                Text = title,
                 StartPosition = FormStartPosition.CenterParent,
                 Size = new Size(800, 520)
             })
@@ -554,9 +442,9 @@ namespace PosBranch_Win.Reports.FinancialReports
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
-                Text = Convert.ToString(e.Row.Cells["Details"].Value),
-                ForeColor = e.Row.Cells["Details"].Appearance.ForeColor.IsEmpty
-                    ? SystemColors.WindowText : e.Row.Cells["Details"].Appearance.ForeColor,
+                Text = value,
+                ForeColor = styledCell.Appearance.ForeColor.IsEmpty
+                    ? SystemColors.WindowText : styledCell.Appearance.ForeColor,
                 Font = detailFont
             })
             {
@@ -572,7 +460,7 @@ namespace PosBranch_Win.Reports.FinancialReports
 
             e.Layout.AutoFitStyle = AutoFitStyle.None;
             var main = e.Layout.Bands[0];
-            foreach (string key in new[] { ActivityKey, "RowVersion", "Details", "Source", "ActionType", "EventBranchId", "EventFinYearId", "EventCounterId", "AuditGroupId" })
+            foreach (string key in new[] { "RowVersion", "Details", "Source", "ActionType", "EventBranchId", "EventFinYearId", "EventCounterId", "AuditGroupId" })
                 HideInternalColumn(main.Columns[key]);
             int position = 0;
             void Column(string key, string caption, int width, string format = null, HAlign align = HAlign.Left)
@@ -583,6 +471,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             Column("ActivityDate", "Date and Time", 147, "dd-MMM-yyyy HH:mm:ss");
             Column("Module", "Form / Module", 184);
             Column(ActionLabelColumn, "Action", 95);
+            Column(Snapshot, "Snapshot", 460);
             Column("DocumentNo", "Document / ID", 110);
             Column("Category", "Category", 95);
             Column("BranchName", "Branch", 145);
@@ -590,24 +479,22 @@ namespace PosBranch_Win.Reports.FinancialReports
             Column("CounterName", "Counter", 125);
             Column("Amount", "Amount", 105, "N2", HAlign.Right);
             Column("DocumentStatus", "Status at Event", 110);
-            Column(Snapshot, "Snapshot", 385);
+            Column(ChangesColumn, "Changes", 390);
+            main.Columns[ChangesColumn].Header.ToolTipText = "Double-click a Changes cell to read all recorded changes.";
+            main.Columns[Snapshot].Header.ToolTipText = "Double-click a Snapshot cell to read all recorded details.";
+            main.Columns[Snapshot].CellMultiLine = DefaultableBoolean.True;
+            main.Override.RowSizing = RowSizing.AutoFree;
+            main.Override.RowSizingAutoMaxLines = 3;
             main.Columns["Module"].CellAppearance.FontData.Bold = DefaultableBoolean.True;
 
-            if (e.Layout.Bands.Count > 1)
-            {
-                var detail = e.Layout.Bands[1];
-                HideInternalColumn(detail.Columns[ActivityKey]);
-                reportGrid.ConfigureGridColumn(detail, "Section", "Detail", 145, null, HAlign.Left, 0);
-                reportGrid.ConfigureGridColumn(detail, "Line", "Line", 55, null, HAlign.Right, 1);
-                reportGrid.ConfigureGridColumn(detail, "Record", "Record / Item", 190, null, HAlign.Left, 2);
-                reportGrid.ConfigureGridColumn(detail, "Details", "Details", 730, null, HAlign.Left, 3);
-                detail.Columns["Details"].CellMultiLine = DefaultableBoolean.True;
-                detail.Columns["Details"].Header.ToolTipText = "Double-click a detail row to read its full text.";
-                detail.Override.RowSizing = RowSizing.AutoFree;
-                detail.Override.RowSizingAutoMaxLines = 8;
-            }
-
             reportGrid.ApplySavedLayout();
+
+            var snapshotHeader = main.Columns[Snapshot].Header;
+            int actionPosition = main.Columns[ActionLabelColumn].Header.VisiblePosition;
+            int snapshotPosition = snapshotHeader.VisiblePosition;
+            int positionAfterAction = snapshotPosition < actionPosition ? actionPosition : actionPosition + 1;
+            if (snapshotPosition != positionAfterAction)
+                snapshotHeader.VisiblePosition = positionAfterAction;
         }
 
         private static void HideInternalColumn(UltraGridColumn column)

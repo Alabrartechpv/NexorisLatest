@@ -27,6 +27,7 @@ namespace Repository.ReportRepository
                 AddOptionalText(parameters, "@ActionType", 100, action);
                 parameters.Add("@AsOfNow", SqlDbType.Bit).Value = asOfNow;
                 parameters.Add("@IncludeGroupedDetails", SqlDbType.Bit).Value = true;
+                parameters.Add("@CompactSnapshots", SqlDbType.Bit).Value = true;
             });
         }
 
