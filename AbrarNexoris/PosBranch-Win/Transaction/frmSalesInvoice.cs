@@ -6375,6 +6375,7 @@ namespace PosBranch_Win.Transaction
             var parts = new List<string>
             {
                 $"Qty {FormatAmount(GetDecimal(row, "Qty"))}",
+                $"Cost {FormatAmount(GetDecimal(row, "Cost"))}",
                 $"UnitPrice {FormatAmount(GetDecimal(row, "UnitPrice"))}",
                 $"S/Price {FormatAmount(GetDecimal(row, "Amount"))}",
                 $"DiscAmt {FormatAmount(GetDecimal(row, "DiscAmt"))}",

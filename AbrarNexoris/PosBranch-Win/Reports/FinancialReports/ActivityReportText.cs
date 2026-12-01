@@ -167,6 +167,23 @@ namespace PosBranch_Win.Reports.FinancialReports
             return description.Length == 0 ? null : new Detail("Item details", null, document, description);
         }
 
+        internal static string ItemNameAtUpdate(string notes, bool itemActivityLog, IEnumerable<DataRow> captured)
+        {
+            if (itemActivityLog)
+            {
+                int end = notes.IndexOfAny(new[] { '|', '\r', '\n' });
+                string name = (end < 0 ? notes : notes.Substring(0, end)).Trim();
+                if (name.Length > 0)
+                    return name;
+            }
+
+            string capturedName = captured.Where(row => Convert.ToString(row["Module"]) == "Item Master" &&
+                    Convert.ToString(row["RowVersion"]) == "After")
+                .Select(row => Find(Parse(Convert.ToString(row["Details"])), "itemname", "description"))
+                .LastOrDefault(name => name.Length > 0);
+            return capturedName ?? Find(Parse(notes), "itemname", "description");
+        }
+
         internal static string ItemClassificationChanges(string notes)
         {
             return string.Join(" · ", ReadLog(notes).Split('\n').Select(line => line.Trim().TrimStart('-').TrimStart())
@@ -174,11 +191,221 @@ namespace PosBranch_Win.Reports.FinancialReports
                 .Select(line => line.Replace(" changed from ", " ").Replace("' to '", "' → '").Replace(" to ", " → ")));
         }
 
-        internal static IEnumerable<Detail> CapturedChanges(IEnumerable<DataRow> rows)
+        private static readonly Regex LoggedUnitChange = new Regex(
+            @"^(?:Added new Unit|Removed / Deleted Unit) '(?<unit>.+?)'(?:: (?<values>.*))?$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        internal static IEnumerable<Detail> ItemUnitChanges(string notes)
+        {
+            foreach (string line in ReadLog(notes).Split('\n'))
+            {
+                Match match = LoggedUnitChange.Match(line.Trim().TrimStart('-').TrimStart());
+                if (!match.Success)
+                    continue;
+
+                string unit = match.Groups["unit"].Value;
+                string values = match.Groups["values"].Value.Replace(" = ", " ").Replace(", ", " · ");
+                yield return UnitChange(unit, match.Value.StartsWith("Added", StringComparison.OrdinalIgnoreCase), values);
+            }
+        }
+
+        private static Detail UnitChange(string unit, bool added, string values)
+        {
+            string text = (added ? "Added unit " : "Removed unit ") + unit;
+            if (!string.IsNullOrWhiteSpace(values))
+                text += " · " + values;
+            return new Detail("Unit change", null, unit, text, unitAdded: added);
+        }
+
+        private static readonly HashSet<string> CalculatedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "subtotal", "grandtotal", "nettotal", "netamount", "totalamount", "totalsp", "amount",
+            "baseamount", "basecost", "gross", "taxamt", "taxamount", "cessamt", "kfcessamt",
+            "balance", "balanceamount", "receivedamount", "tenderedamount", "marginper", "marginamt",
+            "stock", "stockvalue", "oldqty", "unitsp", "discountamt", "voucherid", "createddate",
+            "modifieddate", "updatedon", "transactiondate", "userid", "username", "counterid"
+        };
+
+        private static readonly Regex LoggedEdit = new Regex(
+            @"^(?<label>.+?)\s+(?:updated|changed) from\s+(?<before>.+?)\s+to\s+(?<after>.+)$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        internal static IEnumerable<Detail> FormEdits(string notes, string document)
+        {
+            foreach (string line in ReadLog(notes).Split('\n'))
+            {
+                string text = line.Trim().TrimStart('-').TrimStart();
+                if (text.StartsWith("Added item ", StringComparison.OrdinalIgnoreCase) ||
+                    text.StartsWith("Removed item ", StringComparison.OrdinalIgnoreCase) ||
+                    text.StartsWith("new item ", StringComparison.OrdinalIgnoreCase))
+                {
+                    int firstQuote = text.IndexOf('"');
+                    int lastQuote = text.LastIndexOf('"');
+                    if (firstQuote >= 0 && lastQuote > firstQuote)
+                    {
+                        string verb = text.StartsWith("Removed", StringComparison.OrdinalIgnoreCase) ? "Removed" : "Added";
+                        yield return new Detail("Changed", null, document,
+                            $"{verb} item {text.Substring(firstQuote + 1, lastQuote - firstQuote - 1)}");
+                    }
+                    continue;
+                }
+
+                var changes = new List<string>();
+                foreach (string part in text.Split(new[] { "; " }, StringSplitOptions.None))
+                {
+                    Match match = LoggedEdit.Match(part);
+                    if (!match.Success)
+                        continue;
+
+                    string label = match.Groups["label"].Value;
+                    string field = label.Substring(label.LastIndexOf(':') + 1).Trim();
+                    string normalized = Regex.Replace(field, @"[^A-Za-z0-9]", "");
+                    if (CalculatedFields.Contains(normalized) || normalized.Equals("Tax", StringComparison.OrdinalIgnoreCase) ||
+                        normalized.Equals("Total", StringComparison.OrdinalIgnoreCase) ||
+                        normalized.Equals("SPrice", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    changes.Add($"{label} {match.Groups["before"].Value} → {match.Groups["after"].Value}");
+                }
+
+                if (changes.Count > 0)
+                    yield return new Detail("Changed", null, document, string.Join(" · ", changes));
+            }
+        }
+
+        internal static bool IsInvoice(string module) => module == "Sales Invoice" || module == "Purchase Invoice";
+
+        private static readonly Regex PurchaseSavedLine = new Regex(
+            @"^-\s*(?<line>\d+)\.\s*(?<item>.+?), Qty:\s*(?<qty>[^,]+), Cost:\s*(?<cost>[^,]+).*?, NetAmt:\s*(?<amount>[^,]+)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex SalesSavedLine = new Regex(
+            @"^Qty\s+(?<qty>[^,]+),(?: Cost\s+(?<cost>[^,]+),)?.*?TotalAmount\s+(?<amount>[^,]+)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        internal static string SavedForm(string module, string notes, IEnumerable<DataRow> captured, object amount)
+        {
+            if (IsInvoice(module))
+            {
+                string invoice = string.Join(Environment.NewLine, SavedInvoice(module, notes, captured, amount)
+                    .Select(detail => detail.Line.HasValue ? $"{detail.Record}: {detail.Text}" : detail.Text));
+                return invoice.Length > 0 ? invoice : Summary("SAVE", module, notes, amount);
+            }
+
+            string returnGrid = module == "Purchase Return" ? ReturnGridSnapshot(notes) : string.Empty;
+            if (returnGrid.Length > 0)
+                return returnGrid;
+
+            if ((module == "Item Master" || module.EndsWith(" Return", StringComparison.Ordinal) ||
+                module == "Stock Adjustment") && !notes.StartsWith("SnapshotEncoding=1", StringComparison.Ordinal) &&
+                notes.IndexOf('\n') >= 0)
+                return ReadLog(notes);
+
+            var fields = Parse(notes);
+            string summary = SummarizeValues(fields, "Saved", null);
+            return summary.Length > 0 ? summary : Summary("SAVE", module, notes, amount);
+        }
+
+        internal static IEnumerable<Detail> SavedInvoice(string module, string notes, IEnumerable<DataRow> captured, object total)
+        {
+            bool sale = module == "Sales Invoice";
+            var images = captured.Select(row => new Image(row)).Where(image => image.Version == "After").ToList();
+            var header = images.LastOrDefault(image => image.Module == module)?.Values
+                ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string party = Find(header, sale ? "customername" : "vendorname");
+            string payment = Find(header, "paymodename", "paymode", "mode");
+            var notedLines = new Dictionary<long, (string Item, string Qty, string Cost, string Amount)>();
+            string salesItem = null;
+            long salesLineNumber = 0;
+
+            foreach (string raw in notes.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string text = raw.Trim();
+                string entry = text.TrimStart('-').TrimStart();
+                if (party.Length == 0 && entry.StartsWith(sale ? "txtCustomer:" : "Vendor:", StringComparison.OrdinalIgnoreCase))
+                    party = entry.Substring(entry.IndexOf(':') + 1).Trim().Trim('"');
+                if (payment.Length == 0 && entry.StartsWith("cmbPaymt:", StringComparison.OrdinalIgnoreCase))
+                    payment = entry.Substring(entry.IndexOf(':') + 1).Trim().Trim('"');
+
+                Match match = sale ? SalesSavedLine.Match(text) : PurchaseSavedLine.Match(text);
+                if (sale && entry.StartsWith("\"") && entry.EndsWith("\"") && entry.Length > 2)
+                    salesItem = entry.Trim('"');
+
+                if (!match.Success || (sale && salesItem == null))
+                    continue;
+                long line = sale ? ++salesLineNumber : long.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture);
+                notedLines[line] = (sale ? salesItem : match.Groups["item"].Value, match.Groups["qty"].Value.Trim(),
+                    match.Groups["cost"].Value.Trim(), match.Groups["amount"].Value.Trim());
+                salesItem = null;
+            }
+
+            if (party.Length == 0 || (sale && payment.Length == 0))
+            {
+                string[] prefix = notes.Split(new[] { '\r', '\n' }, 2)[0].Split('|');
+                if (party.Length == 0 && prefix.Length >= 3)
+                    party = prefix[1].Trim();
+                if (sale && payment.Length == 0 && prefix.Length >= 4)
+                    payment = prefix[2].Trim();
+            }
+
+            string amountCaption = sale ? "Amount" : "Net amount";
+            var headerFields = new List<string>();
+            if (party.Length > 0)
+                headerFields.Add((sale ? "Customer " : "Vendor ") + party);
+            if (sale && payment.Length > 0)
+                headerFields.Add("Payment method " + payment);
+            if (total != DBNull.Value)
+                headerFields.Add($"{amountCaption} {total:N2}");
+            if (headerFields.Count > 0)
+                yield return new Detail("Saved", null, module, string.Join(" · ", headerFields));
+
+            var lines = new SortedDictionary<long, (string Item, string Qty, string Cost, string Amount)>(notedLines);
+            foreach (Image image in images.Where(image => image.Module == module + " Detail"))
+            {
+                if (!long.TryParse(Find(image.Values, "slno"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long line))
+                    continue;
+                lines.TryGetValue(line, out var noted);
+                // Match the recorded line by item as well as its number before using form-log values.
+                string item = Find(image.Values, "itemname", "description");
+                if (item.Length > 0 && !string.Equals(item, noted.Item, StringComparison.OrdinalIgnoreCase))
+                    noted = default;
+                string qty = Find(image.Values, "qty", "quantity");
+                string cost = Find(image.Values, "cost");
+                string lineAmount = noted.Amount;
+                if (string.IsNullOrEmpty(lineAmount))
+                    lineAmount = Find(image.Values, "netamount", "totalamount", "amount");
+                if (!sale && string.IsNullOrEmpty(lineAmount) &&
+                    decimal.TryParse(qty, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal quantity) &&
+                    decimal.TryParse(cost, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal unitCost))
+                {
+                    decimal.TryParse(Find(image.Values, "taxamt"), NumberStyles.Float, CultureInfo.InvariantCulture, out decimal tax);
+                    lineAmount = (quantity * unitCost + tax).ToString(CultureInfo.InvariantCulture);
+                }
+                lines[line] = (item.Length == 0 ? noted.Item : item, qty.Length == 0 ? noted.Qty : qty,
+                    cost.Length == 0 ? noted.Cost : cost, lineAmount);
+            }
+
+            foreach (var line in lines)
+            {
+                var item = line.Value;
+                var parts = new List<string>();
+                if (!string.IsNullOrEmpty(item.Qty))
+                    parts.Add("Qty " + DisplayValue("Qty", item.Qty));
+                if (!string.IsNullOrEmpty(item.Cost))
+                    parts.Add("Cost " + DisplayValue("Cost", item.Cost));
+                if (!string.IsNullOrEmpty(item.Amount))
+                    parts.Add(amountCaption + " " + DisplayValue(amountCaption, item.Amount));
+                if (parts.Count > 0)
+                    yield return new Detail("Item line", line.Key, item.Item ?? "Item", string.Join(" · ", parts));
+            }
+        }
+
+        internal static IEnumerable<Detail> CapturedChanges(IEnumerable<DataRow> rows, string editedModule = null, bool documentEdit = false)
         {
             var seen = new HashSet<Tuple<string, string, long?, string>>();
-            var records = rows.Select(row => new Image(row)).GroupBy(image => Tuple.Create(
-                image.Module, image.Document, image.Identity, image.Transaction));
+            var records = rows.Select(row => new Image(row))
+                .Where(image => !documentEdit || image.Module == editedModule || image.Module == editedModule + " Detail")
+                .GroupBy(image => Tuple.Create(image.Module, image.Document,
+                    documentEdit ? Find(image.Values, "slno") : image.Identity, image.Transaction));
             foreach (var record in records)
             {
                 var statements = record.GroupBy(image => image.Statement)
@@ -193,13 +420,31 @@ namespace PosBranch_Win.Reports.FinancialReports
                 // Compare the endpoints when the business key identifies exactly one record.
                 if (original.Count == 1 && final.Count == 1)
                 {
-                    Detail detail = final[0].ChangedDetail(original[0]);
+                    Detail detail = final[0].ChangedDetail(original[0], documentEdit);
                     if (detail != null && seen.Add(detail.Key))
                         yield return detail;
                     continue;
                 }
 
-                if (statements.Count > 1 && first.All(image => image.Action == "SAVE") && final.Count == 1)
+                if (editedModule == "Item Master" && record.Key.Item1 == "Item Price and Stock")
+                {
+                    bool added = original.Count == 0 && final.Count == 1 && first.All(image => image.Action == "SAVE");
+                    bool removed = original.Count == 1 && final.Count == 0 && last.All(image => image.Action == "DELETE");
+                    if (added || removed)
+                    {
+                        Image image = added ? final[0] : original[0];
+                        string unit = Find(image.Values, "unit");
+                        if (!string.IsNullOrWhiteSpace(unit))
+                        {
+                            Detail detail = UnitChange(unit, added, added ? SummarizeUnit(image.Values) : string.Empty);
+                            if (seen.Add(detail.Key))
+                                yield return detail;
+                            continue;
+                        }
+                    }
+                }
+
+                if (editedModule == null && statements.Count > 1 && first.All(image => image.Action == "SAVE") && final.Count == 1)
                 {
                     Detail detail = final[0].Detail(Describe(final[0].Values, separator: final[0].FieldSeparator), "Saved");
                     if (detail != null && seen.Add(detail.Key))
@@ -209,14 +454,22 @@ namespace PosBranch_Win.Reports.FinancialReports
 
                 foreach (var statement in statements)
                 {
-                    foreach (Detail detail in DescribeStatement(statement))
+                    foreach (Detail detail in DescribeStatement(statement, editedModule != null, documentEdit))
                         if (seen.Add(detail.Key))
                             yield return detail;
                 }
             }
         }
 
-        private static IEnumerable<Detail> DescribeStatement(IEnumerable<Image> statement)
+        private static string SummarizeUnit(Dictionary<string, string> values)
+        {
+            return string.Join(" · ", DisplayFields(values.Keys)
+                .Where(field => new[] { "packing", "cost", "retailprice", "wholesaleprice", "mrp", "taxper" }
+                    .Contains(field.Key, StringComparer.OrdinalIgnoreCase) && values[field.Key].Length > 0)
+                .Select(field => field.Label + " " + DisplayValue(field.Label, values[field.Key], field.Key)));
+        }
+
+        private static IEnumerable<Detail> DescribeStatement(IEnumerable<Image> statement, bool changesOnly, bool documentEdit)
         {
             var images = statement.ToList();
             foreach (var item in images.GroupBy(image => image.Identity))
@@ -237,7 +490,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                     if (before.Count == 1 && after.Count == 1)
                     {
                         Image updated = after[0];
-                        Detail detail = updated.ChangedDetail(before[0]);
+                        Detail detail = updated.ChangedDetail(before[0], documentEdit);
                         if (detail != null)
                             yield return detail;
                         continue;
@@ -246,6 +499,13 @@ namespace PosBranch_Win.Reports.FinancialReports
 
                 foreach (Image image in before.Concat(after))
                 {
+                    if (changesOnly)
+                    {
+                        if (documentEdit && image.Module.EndsWith(" Detail", StringComparison.Ordinal) &&
+                            (image.Action == "SAVE" || image.Action == "DELETE"))
+                            yield return image.Detail(image.Action == "SAVE" ? "Item added" : "Item removed");
+                        continue;
+                    }
                     string section = image.Action == "UPDATE"
                         ? image.Version == "Before" ? "Previous values" : "Updated values"
                         : image.Module == "Item Status Rule" ? "Item status"
@@ -515,9 +775,11 @@ namespace PosBranch_Win.Reports.FinancialReports
             internal string Identity => string.Join("|", new[] { Find(Values, "slno"), Find(Values, "unitid"),
                 Find(Values, "packing"), Find(Values, "batchid", "batchno") });
 
-            internal Detail ChangedDetail(Image before)
+            internal Detail ChangedDetail(Image before, bool documentEdit)
             {
-                var changes = ChangedFields(before.Values, Values).ToList();
+                var changes = ChangedFields(before.Values, Values)
+                    .Where(change => !documentEdit || (!CalculatedFields.Contains(change.Key) && IsSummaryField(change.Key)))
+                    .ToList();
                 var important = changes.Where(change => IsSummaryField(change.Key)).ToList();
                 if (important.Count == 0)
                     important = changes;
@@ -544,6 +806,12 @@ namespace PosBranch_Win.Reports.FinancialReports
                     record = "Line " + line.Value.ToString(CultureInfo.CurrentCulture);
                 if (summary == null)
                     summary = SummarizeValues(Values, section, record);
+                if (Module == "Item Price and Stock" && section == "Changed")
+                {
+                    string unit = Find(Values, "unit");
+                    if (unit.Length > 0)
+                        record = unit;
+                }
                 return new Detail(section, line, record.Trim(), description, summary);
             }
         }
@@ -555,14 +823,16 @@ namespace PosBranch_Win.Reports.FinancialReports
             internal readonly string Record;
             internal readonly string Text;
             internal readonly string Summary;
+            internal readonly bool? UnitAdded;
             internal Tuple<string, string, long?, string> Key => Tuple.Create(Section, Record, Line, Text);
 
-            internal Detail(string section, long? line, string record, string text, string summary = null)
+            internal Detail(string section, long? line, string record, string text, string summary = null, bool? unitAdded = null)
             {
                 Section = section;
                 Line = line;
                 Record = record;
                 Text = text;
+                UnitAdded = unitAdded;
                 Summary = !string.IsNullOrWhiteSpace(summary) ? summary : ShortDetailText(text);
             }
         }

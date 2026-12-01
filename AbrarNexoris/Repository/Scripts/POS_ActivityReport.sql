@@ -40,7 +40,8 @@ ALTER PROCEDURE dbo.POS_ActivityReport
     @ActionType nvarchar(100) = NULL,
     @AsOfNow bit = 0,
     @IncludeDetailKeys bit = 0,
-    @IncludeGroupedDetails bit = 0
+    @IncludeGroupedDetails bit = 0,
+    @CompactSnapshots bit = 0
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -65,6 +66,8 @@ BEGIN
     DECLARE @Filter nvarchar(410) = N'%' + REPLACE(REPLACE(REPLACE(REPLACE(@Search, N'~', N'~~'),
         N'%', N'~%'), N'_', N'~_'), N'[', N'~[') + N'%';
 
+    -- Startup rewrites the form and role catalogs. Discard unchanged images
+    -- before matching statements across the requested date range.
     SELECT a.*, a.EventId AS AnchorId
     INTO #ActivityImages
     FROM dbo.POS_ActivityChange a
@@ -75,8 +78,24 @@ BEGIN
       AND (a.CompanyId = @CompanyId OR (a.CompanyId IS NULL AND
             (a.BranchId IS NULL OR EXISTS (SELECT 1 FROM dbo.Branches b WHERE b.Id = a.BranchId AND b.CompanyId = @CompanyId))));
     CREATE UNIQUE CLUSTERED INDEX IX_ActivityImages_Event ON #ActivityImages(EventId);
+    CREATE INDEX IX_ActivityImages_Statement ON #ActivityImages(SourceTable, WriteStatementId, ActivityDate, DocumentNo, RowVersion);
+
+    DELETE a
+    FROM #ActivityImages a
+    WHERE a.SourceTable IN (N'Forms', N'Roles') AND a.ActionType=N'UPDATE'
+      AND EXISTS
+      (
+          SELECT 1 FROM #ActivityImages paired
+          WHERE paired.SourceTable=a.SourceTable AND paired.ActivityDate=a.ActivityDate
+            AND paired.DocumentNo=a.DocumentNo AND paired.ActionType=a.ActionType
+            AND (paired.WriteStatementId=a.WriteStatementId OR
+                 (paired.WriteStatementId IS NULL AND a.WriteStatementId IS NULL))
+            AND paired.RowVersion<>a.RowVersion
+            AND paired.Details COLLATE Latin1_General_100_BIN2=a.Details COLLATE Latin1_General_100_BIN2
+      );
+
     EXEC dbo.POS_GroupActivityReportChanges;
-    CREATE INDEX IX_ActivityImages_Anchor ON #ActivityImages(AnchorId);
+    CREATE INDEX IX_ActivityImages_Anchor ON #ActivityImages(AnchorId, SourceTable, RowVersion);
 
     ;WITH Events (ActivityDate, CompanyId, BranchId, FinYearId, UserId, UserName, CounterId, CounterName,
         Category, Module, ActionType, DocumentNo, RowVersion, Amount, Source, Details) AS
@@ -505,7 +524,15 @@ BEGIN
 
         SELECT a.AnchorId, a.Module, a.DocumentNo, a.ActionType, a.RowVersion, a.Details, a.ActivityDate, a.WriteStatementId, a.WriteTransactionId
         FROM #ActivityImages a
-        WHERE EXISTS (SELECT 1 FROM #ReportRows r WHERE r.AuditGroupId=a.AnchorId)
+        WHERE EXISTS
+        (
+            SELECT 1 FROM #ReportRows r
+            WHERE r.AuditGroupId=a.AnchorId
+              AND (@CompactSnapshots=0 OR r.ActionType IN (N'UPDATE',N'DELETE',N'REACTIVATE')
+                   OR (r.ActionType=N'SAVE' AND a.RowVersion=N'After' AND
+                       ((r.Module=N'Sales Invoice' AND a.SourceTable IN (N'SMaster',N'SDetails'))
+                        OR (r.Module=N'Purchase Invoice' AND a.SourceTable IN (N'PMaster',N'PDetails')))))
+        )
         ORDER BY a.AnchorId, a.ActivityDate, a.SourceTable,
                  CASE WHEN a.RowVersion='Before' THEN 0 ELSE 1 END, a.EventId;
     END
