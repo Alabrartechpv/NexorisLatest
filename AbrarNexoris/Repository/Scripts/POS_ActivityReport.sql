@@ -40,7 +40,8 @@ ALTER PROCEDURE dbo.POS_ActivityReport
     @ActionType nvarchar(100) = NULL,
     @AsOfNow bit = 0,
     @IncludeDetailKeys bit = 0,
-    @IncludeGroupedDetails bit = 0
+    @IncludeGroupedDetails bit = 0,
+    @CompactSnapshots bit = 0
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -65,6 +66,8 @@ BEGIN
     DECLARE @Filter nvarchar(410) = N'%' + REPLACE(REPLACE(REPLACE(REPLACE(@Search, N'~', N'~~'),
         N'%', N'~%'), N'_', N'~_'), N'[', N'~[') + N'%';
 
+    -- Startup rewrites the form and role catalogs. Discard unchanged images
+    -- before matching statements across the requested date range.
     SELECT a.*, a.EventId AS AnchorId
     INTO #ActivityImages
     FROM dbo.POS_ActivityChange a
@@ -75,8 +78,24 @@ BEGIN
       AND (a.CompanyId = @CompanyId OR (a.CompanyId IS NULL AND
             (a.BranchId IS NULL OR EXISTS (SELECT 1 FROM dbo.Branches b WHERE b.Id = a.BranchId AND b.CompanyId = @CompanyId))));
     CREATE UNIQUE CLUSTERED INDEX IX_ActivityImages_Event ON #ActivityImages(EventId);
+    CREATE INDEX IX_ActivityImages_Statement ON #ActivityImages(SourceTable, WriteStatementId, ActivityDate, DocumentNo, RowVersion);
+
+    DELETE a
+    FROM #ActivityImages a
+    WHERE a.SourceTable IN (N'Forms', N'Roles') AND a.ActionType=N'UPDATE'
+      AND EXISTS
+      (
+          SELECT 1 FROM #ActivityImages paired
+          WHERE paired.SourceTable=a.SourceTable AND paired.ActivityDate=a.ActivityDate
+            AND paired.DocumentNo=a.DocumentNo AND paired.ActionType=a.ActionType
+            AND (paired.WriteStatementId=a.WriteStatementId OR
+                 (paired.WriteStatementId IS NULL AND a.WriteStatementId IS NULL))
+            AND paired.RowVersion<>a.RowVersion
+            AND paired.Details COLLATE Latin1_General_100_BIN2=a.Details COLLATE Latin1_General_100_BIN2
+      );
+
     EXEC dbo.POS_GroupActivityReportChanges;
-    CREATE INDEX IX_ActivityImages_Anchor ON #ActivityImages(AnchorId);
+    CREATE INDEX IX_ActivityImages_Anchor ON #ActivityImages(AnchorId, SourceTable, RowVersion);
 
     ;WITH Events (ActivityDate, CompanyId, BranchId, FinYearId, UserId, UserName, CounterId, CounterName,
         Category, Module, ActionType, DocumentNo, RowVersion, Amount, Source, Details) AS
@@ -310,14 +329,6 @@ BEGIN
         NULL, N'Document record', CASE WHEN 0 = 1 THEN N'Currently cancelled or deleted' END
     FROM dbo.BankReconciliation WHERE CompanyId = @CompanyId AND CreatedDate >= @FromDate AND CreatedDate < @LegacyTo
     UNION ALL
-    SELECT p.CreatedDate, p.CompanyId, p.BranchId, p.FinYearId, NULL, NULL, NULL, NULL,
-        N'Payment', N'Sales Payment', N'ON FILE', CONVERT(nvarchar(100), p.BillNo), NULL,
-        p.Amount, N'Document record', CONCAT(N'Bill: ', p.BillNo,
-            CASE WHEN NULLIF(m.PayModeName, '') IS NOT NULL THEN N' | Payment: ' + m.PayModeName END,
-            CASE WHEN p.Amount IS NOT NULL THEN N' | Amount: ' + CONVERT(nvarchar(60), TRY_CONVERT(decimal(28,4),p.Amount)) END)
-    FROM dbo.SPaymentDetails p LEFT JOIN dbo.PayMode m ON m.PayModeID = p.PaymodeId
-    WHERE p.CompanyId = @CompanyId AND p.CreatedDate >= @FromDate AND p.CreatedDate < @LegacyTo
-    UNION ALL
     SELECT CreatedDate, CompanyId, BranchId, FinYearId, TRY_CONVERT(int, UserId), NULL,
         NULL, NULL, N'Counter', N'Shift Closing', N'ON FILE', CONVERT(nvarchar(100), DocNo), NULL,
         TotalCollection, N'Document record', CASE WHEN IsDelete = 1 THEN N'Currently cancelled or deleted' END
@@ -332,7 +343,7 @@ BEGIN
         e.CompanyId, e.BranchId, e.FinYearId, e.UserId, e.UserName, e.CounterId, e.CounterName,
         e.Category, e.Module, e.ActionType, e.DocumentNo, e.RowVersion, e.Amount, e.Source, e.Details,
         CONVERT(uniqueidentifier,NULL) AS AuditGroupId
-    INTO #Events FROM Events e WHERE e.Category IN (N'Transaction',N'Payment',N'Master',N'Detail',N'User',N'Counter');
+    INTO #Events FROM Events e WHERE e.Category IN (N'Transaction',N'Payment',N'Master',N'User',N'Counter');
 
     -- Report real state transitions, even if an older client did not record an operator.
     -- Grouping keeps the bill allocations and ledger postings with their parent.
@@ -412,18 +423,24 @@ BEGIN
     INSERT #Events (ActivityDate, CompanyId, BranchId, FinYearId, UserId, UserName, CounterId, CounterName,
                     Category, Module, ActionType, DocumentNo, RowVersion, Amount, Source, Details, AuditGroupId)
     SELECT a.ActivityDate, a.CompanyId, a.BranchId, a.FinYearId, a.UserId, NULL, a.CounterId, NULL,
-        a.Category, CASE WHEN a.SourceTable=N'POS_ItemMasterStatusRules' THEN N'Item Master' ELSE a.Module END,
+        a.Category, CASE
+            WHEN a.SourceTable=N'POS_ItemMasterStatusRules' THEN N'Item Master'
+            WHEN a.SourceTable=N'Vouchers' AND a.Module=N'Journal Posting' THEN N'Journal'
+            WHEN a.SourceTable=N'Vouchers' AND a.Module=N'Contra Posting' THEN N'Contra'
+            ELSE a.Module END,
         COALESCE(state.ActionType, a.ActionType),
         a.DocumentNo, a.RowVersion, a.Amount, a.SourceTable, a.Details, a.EventId
     FROM #ActivityImages a
     LEFT JOIN #DocumentStateChanges state ON state.EventId=a.EventId
-    WHERE a.EventId=a.AnchorId AND a.Category IN (N'Transaction',N'Payment',N'Master',N'Detail',N'User',N'Counter')
+    WHERE a.EventId=a.AnchorId AND a.Category IN (N'Transaction',N'Payment',N'Master',N'User',N'Counter')
+      AND a.SourceTable<>N'SPaymentDetails'
+      AND (a.SourceTable<>N'Vouchers' OR a.Module NOT LIKE N'% Posting'            OR a.Module IN (N'Journal Posting',N'Contra Posting'))
       AND
       (
           a.ActionType<>N'UPDATE' OR a.DirectVoucherEditId IS NOT NULL OR state.EventId IS NOT NULL
           OR
           (
-              a.Category IN (N'Master',N'User',N'Counter',N'Detail')
+              a.Category IN (N'Master',N'User',N'Counter')
               AND a.SourceTable NOT IN (N'ItemMaster',N'PriceSettings',N'POS_ItemMasterStatusRules',
                                         N'ItemBatch',N'CounterSessions')
               AND EXISTS
@@ -507,7 +524,19 @@ BEGIN
 
         SELECT a.AnchorId, a.Module, a.DocumentNo, a.ActionType, a.RowVersion, a.Details, a.ActivityDate, a.WriteStatementId, a.WriteTransactionId
         FROM #ActivityImages a
-        WHERE EXISTS (SELECT 1 FROM #ReportRows r WHERE r.AuditGroupId=a.AnchorId)
+        WHERE EXISTS
+        (
+            SELECT 1 FROM #ReportRows r
+            WHERE r.AuditGroupId=a.AnchorId
+              AND (@CompactSnapshots=0 OR r.ActionType IN (N'UPDATE',N'DELETE',N'REACTIVATE')
+                   OR (r.ActionType=N'SAVE' AND a.RowVersion=N'After' AND
+                       ((r.Module=N'Sales Invoice' AND a.SourceTable IN (N'SMaster',N'SDetails'))
+                        OR (r.Module=N'Purchase Invoice' AND a.SourceTable IN (N'PMaster',N'PDetails'))
+                        OR (r.Module IN (N'General Payment',N'General Receipt') AND a.Module=r.Module
+                            AND a.SourceTable=N'Vouchers' AND a.ActionType=N'SAVE')
+                        OR (r.Module=N'Journal' AND a.SourceTable=N'Vouchers' AND a.Module=N'Journal Posting'
+                            AND a.ActionType=N'SAVE'))))
+        )
         ORDER BY a.AnchorId, a.ActivityDate, a.SourceTable,
                  CASE WHEN a.RowVersion='Before' THEN 0 ELSE 1 END, a.EventId;
     END
@@ -558,7 +587,7 @@ BEGIN
     (
         SELECT ActionType FROM (VALUES (N'SAVE'), (N'UPDATE'), (N'DELETE'), (N'REACTIVATE'), (N'ON FILE')) standard(ActionType)
         UNION ALL SELECT ActionType FROM dbo.POS_ActivityChange
-            WHERE CompanyId = @CompanyId AND Category IN (N'Transaction', N'Payment', N'Master', N'Detail', N'User', N'Counter')
+            WHERE CompanyId = @CompanyId AND Category IN (N'Transaction', N'Payment', N'Master', N'User', N'Counter')
         UNION ALL SELECT ActivityType FROM dbo.SalesActivityLog WHERE CompanyId = @CompanyId
         UNION ALL SELECT ActivityType FROM dbo.PurchaseActivityLog WHERE CompanyId = @CompanyId
         UNION ALL SELECT ActivityType FROM dbo.SalesReturnActivityLog WHERE CompanyId = @CompanyId

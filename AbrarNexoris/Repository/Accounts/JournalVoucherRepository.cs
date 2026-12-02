@@ -30,6 +30,7 @@ namespace Repository.Accounts
 
             try
             {
+                bool newJournal = journal.VoucherID <= 0 && VoucherType == "Journal";
                 if (journal.VoucherID <= 0)
                 {
                     GenerateVoucherId(journal, transaction);
@@ -38,6 +39,15 @@ namespace Repository.Accounts
                 {
                     ActivityConnectionContext.MarkDirectVoucherEdit(transaction);
                     DeleteVoucherLines(journal, transaction);
+                }
+
+                if (newJournal)
+                {
+                    // The audit trigger reads this connection-scoped data during the voucher inserts.
+                    DataConnection.Execute("CREATE TABLE #POS_JournalSave (SaveId uniqueidentifier, Narration nvarchar(max));",
+                        transaction: transaction);
+                    DataConnection.Execute("INSERT #POS_JournalSave (SaveId, Narration) VALUES (@SaveId, @Narration);",
+                        new { SaveId = Guid.NewGuid(), Narration = journal.Narration ?? string.Empty }, transaction);
                 }
 
                 int slNo = 1;
@@ -50,6 +60,9 @@ namespace Repository.Accounts
                         transaction,
                         commandType: CommandType.StoredProcedure).ToList();
                 }
+
+                if (newJournal)
+                    DataConnection.Execute("DROP TABLE #POS_JournalSave;", transaction: transaction);
 
                 transaction.Commit();
                 journal.VoucherNumber = BuildDisplayVoucherNumber(journal.VoucherID);

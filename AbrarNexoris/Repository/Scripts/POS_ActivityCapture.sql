@@ -20,7 +20,7 @@ BEGIN
         ActionType varchar(10) NOT NULL,
         RowVersion varchar(6) NOT NULL,
         Amount decimal(28,4) NULL,
-        Details nvarchar(2000) NOT NULL,
+        Details nvarchar(max) NOT NULL,
         CONSTRAINT PK_POS_ActivityChange PRIMARY KEY CLUSTERED (ActivityDate, EventId)
     );
 END;
@@ -32,6 +32,8 @@ IF COL_LENGTH(N'dbo.POS_ActivityChange', N'WriteStatementId') IS NULL
     ALTER TABLE dbo.POS_ActivityChange ADD WriteStatementId uniqueidentifier NULL;
 IF COL_LENGTH(N'dbo.POS_ActivityChange', N'DirectVoucherEditId') IS NULL
     ALTER TABLE dbo.POS_ActivityChange ADD DirectVoucherEditId uniqueidentifier NULL;
+IF COL_LENGTH(N'dbo.POS_ActivityChange', N'Details') <> -1
+    ALTER TABLE dbo.POS_ActivityChange ALTER COLUMN Details nvarchar(max) NOT NULL;
 GO
 
 IF OBJECT_ID(N'dbo.POS_ActivityCaptureInstallation', N'U') IS NULL
@@ -188,8 +190,8 @@ INSERT @Sources VALUES
     (N'ShiftClosingDenominations', N'Shift Denomination', N'ShiftClosingId', N'Counter'),
     (N'ShiftClosingPaymentDetails', N'Shift Payment Detail', N'ShiftClosingId', N'Counter');
 
--- Only these fields can be copied out of a business table. Passwords, tokens, card/account
--- numbers, contact data, configuration values, and arbitrary free text are excluded.
+-- Explicit allowlists keep credentials, full bank/card numbers, government IDs and
+-- unrelated technical fields out of audit snapshots.
 DECLARE @Fields TABLE (ColumnName sysname PRIMARY KEY);
 INSERT @Fields VALUES
     ('Id'), ('SlNo'), ('ItemId'), ('ItemNo'), ('ItemName'), ('Description'), ('HSNCode'), ('Barcode'), ('BarCodeId'),
@@ -210,7 +212,47 @@ INSERT @Fields VALUES
     ('CurrencyName'), ('CountryName'), ('StateName'), ('BranchName'), ('CompanyName'), ('CounterName'),
     ('UserName'), ('UserLevelId'), ('RoleId'), ('RoleName'), ('FormKey'), ('CanView'), ('CanAdd'),
     ('CanEdit'), ('CanDelete'), ('IsAdd'), ('IsEdit'), ('SettingKey'), ('DocumentNo'), ('InvoiceNo'), ('BillNo'),
-    ('SessionId'), ('BillDate'), ('PODate'), ('OrderDate'), ('PurchaseDate'), ('VoucherDate'), ('CloseTime');
+    ('SessionId'), ('BillDate'), ('PODate'), ('OrderDate'), ('PurchaseDate'), ('VoucherDate'), ('CloseTime'),
+    ('aliasbarcode'), ('baseunit'), ('isbaseunit'), ('batchid'), ('batchno'), ('expiry'), ('expirydate'), ('oldqty'),
+    ('returnedqty'), ('loadedqty'), ('unloadedqty'), ('systemstock'), ('physicalstock'), ('qtydifference'), ('closingstock'), ('opnstk'),
+    ('opnvalue'), ('opndate'), ('orderedstock'), ('reorder'), ('reorderlevel'), ('stockvalue'), ('originalcost'), ('openingcost'),
+    ('singleitemcost'), ('costing'), ('unitprice'), ('sellingprice'), ('salesprice'), ('salesrate'), ('salesvalue'), ('originalsp'),
+    ('wholesaleprice'), ('creditprice'), ('cardprice'), ('staffprice'), ('minprice'), ('mrp'), ('marginper'), ('marginamt'),
+    ('cessamt'), ('cessper'), ('kfcessper'), ('kfcessamt'), ('disper'), ('disamt'), ('billdiscountper'), ('billdiscountamt'),
+    ('orderdiscountper'), ('orderdiscountamt'), ('spdisper'), ('spdsiamt'), ('baseamount'), ('nettotal'), ('amt'), ('oldbillamount'),
+    ('oldreceiptamount'), ('oldpaymentamount'), ('receivedamount'), ('payedamount'), ('payableamount'), ('receivableamount'), ('tenderedamount'), ('balance'),
+    ('roundoffflag'), ('freight'), ('frieght'), ('expenseamt'), ('otherexpamt'), ('duedate'), ('creditdays'), ('purchaseno'),
+    ('invoicedate'), ('pono'), ('orderno'), ('sreturnno'), ('sreturndate'), ('preturnno'), ('preturndate'), ('quotationno'),
+    ('quotationdate'), ('deliveryno'), ('deliverydate'), ('stockadjustmentno'), ('stockadjustmentdate'), ('officesupplyno'), ('stktrno'), ('transferdate'),
+    ('vouchernumber'), ('paymode'), ('paymodeledgerid'), ('customername'), ('vendorname'), ('vendorid'), ('partyname'), ('partytype'),
+    ('categoryid'), ('subcategoryid'), ('brandid'), ('itemtypeid'), ('active'), ('hide'), ('ispaid'), ('paid'),
+    ('isexpiry'), ('is_perishable'), ('baseunitid'), ('lineid'), ('line'), ('rackid'), ('rack'), ('rowid'),
+    ('row'), ('order_cycle_days'), ('box_quantity'), ('currencysymbol'), ('transfertype'), ('requestedondate'), ('suppliedondate'), ('sourceid'),
+    ('targetid'), ('remarks'), ('narration'), ('comments'), ('entrydate'), ('balancetype'), ('date'), ('methodforappropriationinpurchaseinvoice'),
+    ('offername'), ('counterid'), ('seriesid'), ('registrationtype');
+
+DECLARE @LedgerFields TABLE (TableName sysname NOT NULL, ColumnName sysname NOT NULL, PRIMARY KEY(TableName, ColumnName));
+INSERT @LedgerFields VALUES
+    ('LedgerMaster','Description'), ('LedgerMaster','Notes'), ('LedgerMaster','Narration'),
+    ('LedgerMaster','ProvideBankDetails'), ('LedgerMaster','GstApplicable'), ('LedgerMaster','VatApplicable'),
+    ('LedgerMaster','InventoryValuesAffected'), ('LedgerMaster','PriceLevelApplicable'),
+    ('LedgerDetails','TransactionType'), ('LedgerDetails','CrossingType'), ('LedgerDetails','Bank'),
+    ('LedgerDetails','IFSCode'), ('LedgerDetails','RegistrationType'), ('LedgerDetails','IsECommerceOperator'),
+    ('LedgerDetails','PartyasDeemedExporter'), ('LedgerDetails','ApplicableFrom'), ('LedgerDetails','CurrencyOfLedger'),
+    ('LedgerDetails','CalculateInterestTransactionByTransaction'), ('LedgerDetails','IncludeTransactionDateForInterestCalculations'),
+    ('LedgerDetails','ForAmountsAdded'), ('LedgerDetails','ForAmountDeducted'), ('LedgerDetails','Per'),
+    ('LedgerDetails','MethodForAppropriationinPurchaseInvoice'),
+    ('ContactDetails','Name'), ('ContactDetails','SAddressSameBAddress'),
+    ('ContactDetails','Address1'), ('ContactDetails','Address2'), ('ContactDetails','Address3'),
+    ('ContactDetails','Phone'), ('ContactDetails','Mobile'), ('ContactDetails','StateID'),
+    ('ContactDetails','SAddress1'), ('ContactDetails','SAddress2'), ('ContactDetails','SAddress3'),
+    ('ContactDetails','SPhone'), ('ContactDetails','SMobile'), ('ContactDetails','SStateID'),
+    ('ContactDetails','Email'), ('ContactDetails','Fax'), ('ContactDetails','ContactPerson'),
+    ('ContactDetails','Active'), ('ContactDetails','ShowLastSoldRate'), ('ContactDetails','ZipCode'),
+    ('ContactDetails','Ccto'), ('ContactDetails','Website'), ('ContactDetails','SEmail'),
+    ('ContactDetails','SZipCode'), ('ContactDetails','SContactPerson'), ('ContactDetails','SFax'),
+    ('ContactDetails','SCcto'), ('ContactDetails','CompanyMSICCode'),
+    ('CardDetails','ExpiryDate'), ('CardDetails','OpeningPoints'), ('CardDetails','ParentID');
 
 DECLARE @Table sysname, @Document sysname, @Module nvarchar(80), @Category nvarchar(24);
 DECLARE sources CURSOR LOCAL FAST_FORWARD FOR
@@ -243,13 +285,19 @@ BEGIN
 
     DECLARE @Display nvarchar(max);
     SELECT @Display = (
-        SELECT N' + N'' | ' + REPLACE(c.name, '''', '''''') + N'='' + COALESCE(CONVERT(nvarchar(150), r.'
-               + QUOTENAME(c.name) + N', 120), N''(null)'')'
+        SELECT N' + N'' | ' + REPLACE(c.name, '''', '''''') + N'='' + COALESCE('
+             + N'REPLACE(REPLACE(REPLACE(REPLACE(CONVERT(nvarchar(max),r.' + QUOTENAME(c.name)
+             + CASE WHEN c.system_type_id IN (59,62) THEN N',2)' ELSE N',121)' END
+             + N',N''%'',N''%25''),N''|'',N''%7C''),NCHAR(13),N''%0D''),NCHAR(10),N''%0A''),N''(null)'')'
         FROM sys.columns c
-        WHERE c.object_id = @ObjectId
-          AND EXISTS (SELECT 1 FROM @Fields f WHERE LOWER(f.ColumnName) = LOWER(c.name))
-          AND c.name <> @Document
-          AND (LOWER(c.name) NOT IN ('description','name') OR @Table IN ('ItemMaster','VendorMaster','ItemLine','ItemRack','ItemRow'))
+        WHERE c.object_id = @ObjectId AND c.name <> @Document
+          AND
+          (
+              EXISTS (SELECT 1 FROM @LedgerFields f WHERE f.TableName=@Table AND LOWER(f.ColumnName)=LOWER(c.name))
+              OR (EXISTS (SELECT 1 FROM @Fields f WHERE LOWER(f.ColumnName) = LOWER(c.name))
+                  AND (LOWER(c.name) NOT IN ('description','name') OR
+                       @Table IN ('ItemMaster','VendorMaster','ItemLine','ItemRack','ItemRow')))
+          )
         ORDER BY CASE WHEN LOWER(c.name) IN ('slno','id','itemid','ledgerid','barCode','name','description') THEN 0 ELSE 1 END, c.column_id
         FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)');
 
@@ -267,9 +315,15 @@ BEGIN
     DECLARE @Projection nvarchar(max) = @Company + N', ' + @Branch + N', ' + @Year
         + N', COALESCE(@UserId, CASE WHEN @Action = ''SAVE'' THEN ' + @InsertUser + N' END), ' + @Counter
         + N', CONVERT(nvarchar(100), r.' + QUOTENAME(@Document) + N'), ' + @Amount
-        + N', COALESCE(CONVERT(nvarchar(2000), STUFF(CONVERT(nvarchar(max), N''   '')'
-        + COALESCE(@Display, N'') + N', 1, 6, N'''')), N'''')';
+        + N', N''SnapshotEncoding=1'''+ COALESCE(@Display, N'');
     DECLARE @AfterProjection nvarchar(max) = @Projection;
+    IF @Table=N'Vouchers'
+        SET @AfterProjection += N' + CASE WHEN @Action=''SAVE'' AND @JournalNarration IS NOT NULL
+                AND UPPER(LTRIM(RTRIM(r.VoucherType)))=N''JOURNAL''
+            THEN N'' | JournalNarration=#'' + REPLACE(REPLACE(REPLACE(REPLACE(
+                @JournalNarration,
+                N''%'',N''%25''),N''|'',N''%7C''),NCHAR(13),N''%0D''),NCHAR(10),N''%0A'')
+            ELSE N'''' END';
     IF @Table=N'Users' AND COL_LENGTH(N'dbo.Users',N'Password') IS NOT NULL
         SET @AfterProjection += N' + CASE WHEN @Action=''UPDATE'' AND EXISTS
             (SELECT 1 FROM deleted oldUser WHERE oldUser.UserID=r.UserID
@@ -310,6 +364,11 @@ BEGIN
     DECLARE @WriteTransactionId bigint, @WriteStatementId uniqueidentifier = NEWID();
     IF HAS_PERMS_BY_NAME(NULL, NULL, ''VIEW SERVER STATE'') = 1
         SELECT @WriteTransactionId = transaction_id FROM sys.dm_tran_current_transaction;
+
+    DECLARE @JournalNarration nvarchar(max);
+    ' + CASE WHEN @Table=N'Vouchers' THEN N'
+    IF @Action=''SAVE'' AND OBJECT_ID(N''tempdb..#POS_JournalSave'') IS NOT NULL
+        SELECT @WriteStatementId=SaveId, @JournalNarration=Narration FROM #POS_JournalSave;' ELSE N'' END + N'
 
     INSERT dbo.POS_ActivityChange
         (EventId, WriteTransactionId, WriteStatementId, DirectVoucherEditId, ActivityDate, Category, Module, SourceTable, ActionType, RowVersion,
