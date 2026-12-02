@@ -68,16 +68,26 @@ namespace PosBranch_Win.Reports.FinancialReports
 
             txtSearch.ValueChanged += (s, e) => ApplySearchFilter();
             cmbGroupFilter.ValueChanged += CmbGroupFilter_ValueChanged;
+            cmbTypeFilter.ValueChanged += (s, e) =>
+            {
+                if (!_isLoadingControls)
+                {
+                    ApplySearchFilter();
+                }
+            };
 
             ultraGridTransactions.InitializeLayout += UltraGridTransactions_InitializeLayout;
             ultraGridTransactions.InitializeRow += UltraGridTransactions_InitializeRow;
             ultraGridTransactions.DoubleClickRow += UltraGridTransactions_DoubleClickRow;
+            ultraGridTransactions.AfterRowFilterChanged += (s, e) => UpdateTotalsFromGrid();
+            ultraComboLedger.InitializeRow += UltraComboLedger_InitializeRow;
         }
 
         private void FrmGeneralLedger_Load(object sender, EventArgs e)
         {
             _isLoadingControls = true;
             PopulatePresetCombo();
+            PopulateTypeFilter(null);
             LoadAllLedgers();
 
             if (!_pendingLedgerId.HasValue)
@@ -119,6 +129,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             lblPreset.Appearance.ForeColor = ControlTextColor;
             lblFromDate.Appearance.ForeColor = ControlTextColor;
             lblToDate.Appearance.ForeColor = ControlTextColor;
+            lblTypeFilter.Appearance.ForeColor = ControlTextColor;
             lblRowCount.Appearance.ForeColor = ControlTextColor;
             lblRowCount.Appearance.FontData.SizeInPoints = 8.5f;
 
@@ -308,11 +319,35 @@ namespace PosBranch_Win.Reports.FinancialReports
         {
             try
             {
+                int companyId = SessionContext.CompanyId > 0
+                    ? SessionContext.CompanyId
+                    : (int.TryParse(DataBase.CompanyId, out int cid) ? cid : 0);
                 int branchId = SessionContext.BranchId > 0
                     ? SessionContext.BranchId
                     : (int.TryParse(DataBase.BranchId, out int bid) ? bid : 0);
+                int finYearId = SessionContext.FinYearId > 0
+                    ? SessionContext.FinYearId
+                    : (int.TryParse(DataBase.FinyearId, out int fid) ? fid : 0);
 
-                _allLedgersTable = new Repository.Accounts.LedgerRepository().GetAllLedgers(branchId);
+                var ledgerRepo = new Repository.Accounts.LedgerRepository();
+                _allLedgersTable = ledgerRepo.GetAllLedgers(branchId);
+
+                if (_allLedgersTable != null)
+                {
+                    var balances = ledgerRepo.GetLedgerBalances(companyId, branchId, finYearId, DateTime.Today);
+                    if (!_allLedgersTable.Columns.Contains("BalanceAmount"))
+                        _allLedgersTable.Columns.Add("BalanceAmount", typeof(decimal));
+                    if (!_allLedgersTable.Columns.Contains("BalanceText"))
+                        _allLedgersTable.Columns.Add("BalanceText", typeof(string));
+
+                    foreach (DataRow row in _allLedgersTable.Rows)
+                    {
+                        int lid = row["LedgerID"] != DBNull.Value ? Convert.ToInt32(row["LedgerID"]) : 0;
+                        decimal bal = balances.TryGetValue(lid, out decimal b) ? b : 0m;
+                        row["BalanceAmount"] = bal;
+                        row["BalanceText"] = $"₹ {Math.Abs(bal):N2} {(bal >= 0 ? "Dr" : "Cr")}";
+                    }
+                }
 
                 PopulateGroupFilterCombo();
                 BindLedgerDropdown(null);
@@ -417,7 +452,7 @@ namespace PosBranch_Win.Reports.FinancialReports
 
         private void ConfigureLedgerComboLayout()
         {
-            ultraComboLedger.DropDownWidth = 520;
+            ultraComboLedger.DropDownWidth = 660;
             ultraComboLedger.DisplayLayout.Override.HeaderClickAction = HeaderClickAction.SortMulti;
             ultraComboLedger.AutoCompleteMode = Infragistics.Win.AutoCompleteMode.SuggestAppend;
 
@@ -462,6 +497,33 @@ namespace PosBranch_Win.Reports.FinancialReports
                     band.Columns["GroupName"].Width = 175;
                     band.Columns["GroupName"].Header.VisiblePosition = 2;
                 }
+
+                if (band.Columns.Exists("BalanceText"))
+                {
+                    band.Columns["BalanceText"].Hidden = false;
+                    band.Columns["BalanceText"].Header.Caption = "Balance";
+                    band.Columns["BalanceText"].Width = 150;
+                    band.Columns["BalanceText"].Header.VisiblePosition = 3;
+                    band.Columns["BalanceText"].CellAppearance.TextHAlign = HAlign.Right;
+                    band.Columns["BalanceText"].CellAppearance.FontData.Bold = DefaultableBoolean.True;
+                }
+            }
+        }
+
+        private void UltraComboLedger_InitializeRow(object sender, InitializeRowEventArgs e)
+        {
+            if (e.Row == null || !e.Row.IsDataRow) return;
+            if (!e.Row.Cells.Exists("BalanceAmount") || !e.Row.Cells.Exists("BalanceText")) return;
+
+            var val = e.Row.Cells["BalanceAmount"].Value;
+            decimal bal = val != null && val != DBNull.Value ? Convert.ToDecimal(val) : 0m;
+            if (bal == 0m)
+            {
+                e.Row.Cells["BalanceText"].Appearance.ForeColor = MutedZeroColor;
+            }
+            else
+            {
+                e.Row.Cells["BalanceText"].Appearance.ForeColor = bal > 0m ? DebitGreen : CreditRed;
             }
         }
         #endregion
@@ -485,12 +547,16 @@ namespace PosBranch_Win.Reports.FinancialReports
             ConfigureColumn(band, "VoucherNo", "Voucher No", 110, HAlign.Center, 1);
             ConfigureColumn(band, "VoucherID", "Voucher ID", 80, HAlign.Center, 2);
 
-            ConfigureColumn(band, "VoucherTypeName", "Type", 95, HAlign.Left, 3);
+            ConfigureColumn(band, "VoucherTypeName", "Type", 110, HAlign.Left, 3);
             if (band.Columns.Exists("VoucherTypeName"))
             {
                 band.Columns["VoucherTypeName"].CellAppearance.ForeColor = Color.FromArgb(69, 90, 100);
                 band.Columns["VoucherTypeName"].CellAppearance.FontData.Bold = DefaultableBoolean.True;
+                band.Columns["VoucherTypeName"].AllowRowFiltering = DefaultableBoolean.True;
             }
+
+            e.Layout.Override.FilterUIType = FilterUIType.HeaderIcons;
+            band.Override.AllowRowFiltering = DefaultableBoolean.False;
 
             ConfigureColumn(band, "Particulars", "Particulars / Contra Account", 210, HAlign.Left, 4);
             ConfigureColumn(band, "VoucherLedgerName", "Saved Ledger", 145, HAlign.Left, 5);
@@ -602,6 +668,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                 DateTime to = Convert.ToDateTime(dtToDate.DateTime).Date;
 
                 _currentReport = _repository.GetGeneralLedger(ledgerId, from, to) ?? new GeneralLedgerReport();
+                PopulateTypeFilter(_currentReport.Transactions);
                 ApplySearchFilter();
             }
             catch (Exception ex)
@@ -611,6 +678,41 @@ namespace PosBranch_Win.Reports.FinancialReports
             finally
             {
                 this.Cursor = Cursors.Default;
+            }
+        }
+
+        private void PopulateTypeFilter(IEnumerable<GeneralLedgerTransaction> transactions)
+        {
+            string previousValue = cmbTypeFilter.Value?.ToString() ?? "ALL";
+
+            _isLoadingControls = true;
+            try
+            {
+                cmbTypeFilter.Items.Clear();
+                cmbTypeFilter.Items.Add("ALL", "All Types");
+
+                if (transactions != null)
+                {
+                    var types = transactions
+                        .Select(t => (t.VoucherTypeName ?? string.Empty).Trim())
+                        .Where(t => !string.IsNullOrEmpty(t))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .OrderBy(t => t, StringComparer.OrdinalIgnoreCase);
+
+                    foreach (string typeName in types)
+                    {
+                        cmbTypeFilter.Items.Add(typeName, typeName);
+                    }
+                }
+
+                bool hasPrevious = cmbTypeFilter.Items.Cast<Infragistics.Win.ValueListItem>()
+                    .Any(i => string.Equals(i.DataValue?.ToString(), previousValue, StringComparison.OrdinalIgnoreCase));
+
+                cmbTypeFilter.Value = hasPrevious ? previousValue : "ALL";
+            }
+            finally
+            {
+                _isLoadingControls = false;
             }
         }
 
@@ -625,32 +727,68 @@ namespace PosBranch_Win.Reports.FinancialReports
             }
 
             string searchText = txtSearch.Text.Trim();
+            string selectedType = cmbTypeFilter.Value?.ToString() ?? "ALL";
+            bool hasTypeFilter = !string.Equals(selectedType, "ALL", StringComparison.OrdinalIgnoreCase);
 
-            if (string.IsNullOrWhiteSpace(searchText))
+            IEnumerable<GeneralLedgerTransaction> query = _currentReport.Transactions;
+
+            if (hasTypeFilter)
             {
-                _filteredTransactions = new List<GeneralLedgerTransaction>(_currentReport.Transactions);
-            }
-            else
-            {
-                _filteredTransactions = _currentReport.Transactions
-                    .Where(t => ContainsText(t.Particulars, searchText)
-                             || ContainsText(t.VoucherLedgerName, searchText)
-                             || ContainsText(t.Narration, searchText)
-                             || ContainsText(t.VoucherTypeName, searchText)
-                             || ContainsText(t.VoucherNo, searchText)
-                             || ContainsText(t.UserName, searchText)
-                             || t.VoucherID.ToString().IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0)
-                    .ToList();
+                query = query.Where(t => string.Equals((t.VoucherTypeName ?? string.Empty).Trim(), selectedType, StringComparison.OrdinalIgnoreCase));
             }
 
+            if (!string.IsNullOrWhiteSpace(searchText))
+            {
+                query = query.Where(t => ContainsText(t.Particulars, searchText)
+                                      || ContainsText(t.VoucherLedgerName, searchText)
+                                      || ContainsText(t.Narration, searchText)
+                                      || ContainsText(t.VoucherTypeName, searchText)
+                                      || ContainsText(t.VoucherNo, searchText)
+                                      || ContainsText(t.UserName, searchText)
+                                      || t.VoucherID.ToString().IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0);
+            }
+
+            _filteredTransactions = query.ToList();
             ultraGridTransactions.DataSource = _filteredTransactions;
+            if (ultraGridTransactions.DisplayLayout.Bands.Count > 0)
+            {
+                ultraGridTransactions.DisplayLayout.Bands[0].ColumnFilters.ClearAllFilters();
+            }
+
+            UpdateTotalsFromGrid();
+        }
+
+        private void UpdateTotalsFromGrid()
+        {
+            if (_currentReport == null || _currentReport.Transactions == null)
+            {
+                lblRowCount.Text = "Total: 0 rows";
+                ClearSummary();
+                return;
+            }
+
+            var visibleTxns = ultraGridTransactions.Rows
+                .GetFilteredInNonGroupByRows()
+                .Select(r => r.ListObject as GeneralLedgerTransaction)
+                .Where(t => t != null)
+                .ToList();
+
+            string selectedType = cmbTypeFilter.Value?.ToString() ?? "ALL";
+            bool hasTopTypeFilter = !string.Equals(selectedType, "ALL", StringComparison.OrdinalIgnoreCase);
+            bool hasSearchFilter = !string.IsNullOrWhiteSpace(txtSearch.Text);
+            bool hasGridHeaderFilter = ultraGridTransactions.DisplayLayout.Bands.Count > 0 &&
+                ultraGridTransactions.DisplayLayout.Bands[0].ColumnFilters.Cast<ColumnFilter>()
+                    .Any(cf => cf.FilterConditions.Count > 0);
+
+            bool isFiltered = hasTopTypeFilter || hasSearchFilter || hasGridHeaderFilter;
 
             string ledgerTitle = string.IsNullOrWhiteSpace(_currentReport.LedgerName)
                 ? string.Empty
                 : $" | {_currentReport.LedgerName}" + (string.IsNullOrWhiteSpace(_currentReport.GroupName) ? string.Empty : $" ({_currentReport.GroupName})");
+            string typeSuffix = hasTopTypeFilter ? $" | Type: {selectedType}" : string.Empty;
 
-            lblRowCount.Text = $"Total: {_filteredTransactions.Count} rows{ledgerTitle}";
-            UpdateSummaryDisplay();
+            lblRowCount.Text = $"Total: {visibleTxns.Count} rows{ledgerTitle}{typeSuffix}";
+            UpdateSummaryDisplay(isFiltered, visibleTxns);
         }
 
         private static bool ContainsText(string value, string searchText)
@@ -658,7 +796,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             return !string.IsNullOrEmpty(value) && value.IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        private void UpdateSummaryDisplay()
+        private void UpdateSummaryDisplay(bool isFiltered, List<GeneralLedgerTransaction> visibleTxns)
         {
             if (_currentReport == null || _currentReport.Summary == null)
             {
@@ -667,11 +805,23 @@ namespace PosBranch_Win.Reports.FinancialReports
             }
 
             var sum = _currentReport.Summary;
-            lblOpeningSummary.Text = $"Opening: ₹ {Math.Abs(sum.OpeningBalance):N2} {(sum.OpeningBalance >= 0 ? "Dr" : "Cr")}";
-            lblDebitSummary.Text = $"Total Debit (Dr): ₹ {sum.TotalDebit:N2}";
-            lblCreditSummary.Text = $"Total Credit (Cr): ₹ {sum.TotalCredit:N2}";
+            if (!isFiltered)
+            {
+                lblOpeningSummary.Text = $"Opening: ₹ {Math.Abs(sum.OpeningBalance):N2} {(sum.OpeningBalance >= 0 ? "Dr" : "Cr")}";
+                lblDebitSummary.Text = $"Total Debit (Dr): ₹ {sum.TotalDebit:N2}";
+                lblCreditSummary.Text = $"Total Credit (Cr): ₹ {sum.TotalCredit:N2}";
+                SetClosingBadgeState(sum.ClosingBalance);
+                return;
+            }
 
-            SetClosingBadgeState(sum.ClosingBalance);
+            decimal filteredDebit = visibleTxns?.Sum(t => t.DebitAmount) ?? 0m;
+            decimal filteredCredit = visibleTxns?.Sum(t => t.CreditAmount) ?? 0m;
+            decimal filteredNet = filteredDebit - filteredCredit;
+
+            lblOpeningSummary.Text = $"Opening: ₹ {Math.Abs(sum.OpeningBalance):N2} {(sum.OpeningBalance >= 0 ? "Dr" : "Cr")}";
+            lblDebitSummary.Text = $"Total Debit (Dr): ₹ {filteredDebit:N2}";
+            lblCreditSummary.Text = $"Total Credit (Cr): ₹ {filteredCredit:N2}";
+            SetClosingBadgeState(filteredNet);
         }
 
         private void ClearSummary()
@@ -687,6 +837,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             txtSearch.Text = string.Empty;
             _isLoadingControls = true;
             cmbGroupFilter.Value = "ALL";
+            cmbTypeFilter.Value = "ALL";
             BindLedgerDropdown(null);
             cmbDateQuickSelect.Value = "ALL";
             UpdateDateRangeForPreset("ALL");

@@ -540,6 +540,19 @@ namespace PosBranch_Win.Utilities
         {
             try
             {
+                CommitGridEdits();
+
+                if (SessionContext.CounterSessionId <= 0 ||
+                    !_repo.IsCounterSessionOpen(SessionContext.CounterSessionId, SessionContext.BranchId))
+                {
+                    MessageBox.Show(
+                        "Counter session is not open or has already been closed.\n\nPlease log off (Ctrl+O) and log in again to start a new counter session.",
+                        "Session Closed",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return;
+                }
+
                 DateTime closingDate = dtpDate.Value != null ? (DateTime)dtpDate.Value : DateTime.Now;
 
                 // Validation
@@ -587,6 +600,8 @@ namespace PosBranch_Win.Utilities
                 _model.CreditSale = salesData.CreditSale;
                 _model.CustomerReceipt = receiptData.CashReceipt;
                 _model.TotalCollection = salesData.TotalCollection + receiptData.TotalReceipt;
+                _model.CashRefundAdjusted = salesData.CashRefundAdjusted;
+                _model.MidDayCashSkim = salesData.MidDayCashSkim;
                 _model.TotalBills = salesData.TotalBills;
                 _model.CashBills = salesData.CashBills;
                 _model.CardBills = salesData.CardBills;
@@ -624,8 +639,11 @@ namespace PosBranch_Win.Utilities
                         TriggerDayEndBackup();
                     }
 
-                    SessionContext.CounterSessionId = 0;
-                    SessionContext.RequiresClosing = false;
+                    if (!string.Equals(_model.ReportSelection, "Mid Day Closing", StringComparison.OrdinalIgnoreCase))
+                    {
+                        SessionContext.CounterSessionId = 0;
+                        SessionContext.RequiresClosing = false;
+                    }
 
                     ClearForm();
                 }
@@ -669,6 +687,9 @@ namespace PosBranch_Win.Utilities
             txtCounter.Text = !string.IsNullOrWhiteSpace(SessionContext.CounterName)
                 ? SessionContext.CounterName
                 : (SessionContext.CounterId > 0 ? $"COUNTER{SessionContext.CounterId}" : "Counter-1");
+            txtPurchaseNo.Text = SessionContext.CounterSessionId > 0
+                ? SessionContext.CounterSessionId.ToString()
+                : string.Empty;
             dtpDate.Value = DateTime.Now;
 
             _model = new ClosingModel();

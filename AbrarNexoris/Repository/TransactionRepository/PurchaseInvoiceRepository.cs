@@ -1793,7 +1793,7 @@ namespace Repository.TransactionRepository
             {
                 string pName = paymodeName.Trim();
                 if (pName.Equals("Cash", StringComparison.OrdinalIgnoreCase) ||
-                    pName.Equals("CASH-IN-HAND", StringComparison.OrdinalIgnoreCase) ||
+                    pName.Equals("CASH-INyy-HAND", StringComparison.OrdinalIgnoreCase) ||
                     pName.Equals("CASH IN HAND", StringComparison.OrdinalIgnoreCase))
                     return true;
 

@@ -38,6 +38,8 @@ namespace PosBranch_Win.Reports.FinancialReports
             this.dtFromDate = new Infragistics.Win.UltraWinEditors.UltraDateTimeEditor();
             this.lblToDate = new Infragistics.Win.Misc.UltraLabel();
             this.dtToDate = new Infragistics.Win.UltraWinEditors.UltraDateTimeEditor();
+            this.lblTypeFilter = new Infragistics.Win.Misc.UltraLabel();
+            this.cmbTypeFilter = new Infragistics.Win.UltraWinEditors.UltraComboEditor();
 
             this.ultraPanelAction = new Infragistics.Win.Misc.UltraPanel();
             this.btnGenerate = new Infragistics.Win.Misc.UltraButton();
@@ -63,6 +65,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             ((System.ComponentModel.ISupportInitialize)(this.cmbDateQuickSelect)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.dtFromDate)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.dtToDate)).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)(this.cmbTypeFilter)).BeginInit();
 
             this.ultraPanelAction.ClientArea.SuspendLayout();
             this.ultraPanelAction.SuspendLayout();
@@ -93,6 +96,8 @@ namespace PosBranch_Win.Reports.FinancialReports
             this.ultraPanelControls.ClientArea.Controls.Add(this.dtFromDate);
             this.ultraPanelControls.ClientArea.Controls.Add(this.lblToDate);
             this.ultraPanelControls.ClientArea.Controls.Add(this.dtToDate);
+            this.ultraPanelControls.ClientArea.Controls.Add(this.lblTypeFilter);
+            this.ultraPanelControls.ClientArea.Controls.Add(this.cmbTypeFilter);
             this.ultraPanelControls.Dock = System.Windows.Forms.DockStyle.Top;
             this.ultraPanelControls.Location = new System.Drawing.Point(0, 0);
             this.ultraPanelControls.Name = "ultraPanelControls";
@@ -190,6 +195,20 @@ namespace PosBranch_Win.Reports.FinancialReports
             this.dtToDate.Name = "dtToDate";
             this.dtToDate.Size = new System.Drawing.Size(115, 24);
             this.dtToDate.TabIndex = 12;
+
+            this.lblTypeFilter.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
+            this.lblTypeFilter.Location = new System.Drawing.Point(934, 44);
+            this.lblTypeFilter.Name = "lblTypeFilter";
+            this.lblTypeFilter.Size = new System.Drawing.Size(38, 23);
+            this.lblTypeFilter.TabIndex = 13;
+            this.lblTypeFilter.Text = "Type";
+
+            this.cmbTypeFilter.DropDownStyle = Infragistics.Win.DropDownStyle.DropDownList;
+            this.cmbTypeFilter.Font = new System.Drawing.Font("Segoe UI", 9F);
+            this.cmbTypeFilter.Location = new System.Drawing.Point(974, 42);
+            this.cmbTypeFilter.Name = "cmbTypeFilter";
+            this.cmbTypeFilter.Size = new System.Drawing.Size(150, 24);
+            this.cmbTypeFilter.TabIndex = 14;
 
             // =========================================================================
             // ultraPanelAction (Action Bar, Height: 45)
@@ -344,6 +363,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             ((System.ComponentModel.ISupportInitialize)(this.cmbDateQuickSelect)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.dtFromDate)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.dtToDate)).EndInit();
+            ((System.ComponentModel.ISupportInitialize)(this.cmbTypeFilter)).EndInit();
 
             this.ultraPanelAction.ClientArea.ResumeLayout(false);
             this.ultraPanelAction.ResumeLayout(false);
@@ -373,6 +393,8 @@ namespace PosBranch_Win.Reports.FinancialReports
         private Infragistics.Win.UltraWinEditors.UltraDateTimeEditor dtFromDate;
         private Infragistics.Win.Misc.UltraLabel lblToDate;
         private Infragistics.Win.UltraWinEditors.UltraDateTimeEditor dtToDate;
+        private Infragistics.Win.Misc.UltraLabel lblTypeFilter;
+        private Infragistics.Win.UltraWinEditors.UltraComboEditor cmbTypeFilter;
 
         private Infragistics.Win.Misc.UltraPanel ultraPanelAction;
         private Infragistics.Win.Misc.UltraButton btnGenerate;

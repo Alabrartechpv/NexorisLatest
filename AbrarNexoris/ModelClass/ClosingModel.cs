@@ -114,6 +114,8 @@ namespace ModelClass
         public decimal UpiSale { get; set; }
         public decimal CreditSale { get; set; }
         public decimal TotalCollection { get; set; }
+        public decimal CashRefundAdjusted { get; set; }
+        public decimal MidDayCashSkim { get; set; }
         public int TotalBills { get; set; }
         public int CashBills { get; set; }
         public int CardBills { get; set; }

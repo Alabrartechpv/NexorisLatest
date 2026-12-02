@@ -71,6 +71,8 @@ namespace Repository
                             summary.UpiSale = GetDecimal(reader, "UpiSale");
                             summary.CreditSale = GetDecimal(reader, "CreditSale");
                             summary.TotalCollection = GetDecimal(reader, "TotalCollection");
+                            summary.CashRefundAdjusted = GetDecimal(reader, "CashRefundAdjusted");
+                            summary.MidDayCashSkim = GetDecimal(reader, "MidDayCashSkim");
                             summary.TotalBills = GetInt(reader, "TotalBills");
                             summary.CashBills = GetInt(reader, "CashBills");
                             summary.CardBills = GetInt(reader, "CardBills");
@@ -191,6 +193,38 @@ namespace Repository
         }
 
         /// <summary>
+        /// Checks whether the specified counter session is still open for the branch.
+        /// </summary>
+        public bool IsCounterSessionOpen(long sessionId, int branchId)
+        {
+            if (sessionId <= 0)
+                return false;
+
+            try
+            {
+                if (DataConnection.State != ConnectionState.Open)
+                    DataConnection.Open();
+
+                using (SqlCommand cmd = new SqlCommand(@"
+SELECT COUNT(1)
+FROM dbo.CounterSessions
+WHERE SessionId = @SessionId
+  AND BranchId = @BranchId
+  AND Status = 'Open';", (SqlConnection)DataConnection))
+                {
+                    cmd.Parameters.AddWithValue("@SessionId", sessionId);
+                    cmd.Parameters.AddWithValue("@BranchId", branchId);
+                    return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+                }
+            }
+            finally
+            {
+                if (DataConnection.State == ConnectionState.Open)
+                    DataConnection.Close();
+            }
+        }
+
+        /// <summary>
         /// Save Closing with Transaction Safety
         /// </summary>
         public bool SaveClosing(ClosingModel model)
@@ -238,13 +272,14 @@ namespace Repository
                     return false;
                 }
 
-                // 4. Create Voucher Entries (if closed)
-                if (model.Status == "Closed")
+                // 4. Create Voucher Entries (only for final shift/day-end closing, not mid-day cash skim)
+                bool isMidDaySkim = string.Equals(model.ReportSelection, "Mid Day Closing", StringComparison.OrdinalIgnoreCase);
+                if (model.Status == "Closed" && !isMidDaySkim)
                 {
                     CreateVoucherEntries(voucherId, model, transaction);
                 }
 
-                if (SessionContext.CounterSessionId > 0)
+                if (SessionContext.CounterSessionId > 0 && !isMidDaySkim)
                 {
                     CloseCounterSession(shiftClosingId, transaction);
                 }
