@@ -2367,10 +2367,18 @@
       <Link>Reports\CrystalReportPurcase.rpt</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="..\CrsReports\SalesInvoicePrint.rpt">
+      <Link>Reports\SalesInvoicePrint.rpt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="..\CrsReports\StockListingPortrait.rpt">
       <Link>Reports\StockListingPortrait.rpt</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <Target Name="CopyCrystalReportsToOutput" AfterTargets="Build">
+    <MakeDir Directories="$(OutDir)Reports" />
+    <Copy SourceFiles="Reportrpt\Sales_Daily.rpt" DestinationFolder="$(OutDir)Reports" SkipUnchangedFiles="true" />
+  </Target>
 </Project>
