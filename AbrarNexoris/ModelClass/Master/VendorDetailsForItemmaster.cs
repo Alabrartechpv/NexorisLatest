@@ -12,6 +12,7 @@ namespace ModelClass.Master
         public string VendorName { get; set; }
         public double Cost { get; set; }
         public string Unit { get; set; }
+        public decimal? Qty { get; set; }
         public DateTime InvoiceDate { get; set; }
         public int PurchaseNo { get; set; }
         public string InvoiceNo { get; set; }

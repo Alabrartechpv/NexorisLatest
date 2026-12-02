@@ -3985,6 +3985,7 @@ namespace PosBranch_Win.Master
                     dt.Columns.Add("VendorName", typeof(string));
                     dt.Columns.Add("Cost", typeof(double));
                     dt.Columns.Add("Unit", typeof(string));
+                    dt.Columns.Add("Qty", typeof(decimal));
                     dt.Columns.Add("InvoiceDate", typeof(DateTime));
                     dt.Columns.Add("PurchaseNo", typeof(int));
                     dt.Columns.Add("InvoiceNo", typeof(string));
@@ -5590,7 +5591,7 @@ namespace PosBranch_Win.Master
 
                 // Get the item data from the repository
                 ItemMasterRepository itemRepo = new ItemMasterRepository();
-                ItemGet getItem = itemRepo.GetByIdItem(itemId);
+                ItemGet getItem = itemRepo.GetByIdItem(itemId, includeVendorQuantities: true);
 
                 System.Diagnostics.Debug.WriteLine($"LoadItemById: ItemId={itemId}, getItem is null: {getItem == null}");
                 System.Diagnostics.Debug.WriteLine($"LoadItemById: List contains {getItem?.List?.Length ?? 0} units");
@@ -5763,6 +5764,7 @@ namespace PosBranch_Win.Master
                             dtVendor.Columns.Add("VendorName", typeof(string));
                             dtVendor.Columns.Add("Cost", typeof(double));
                             dtVendor.Columns.Add("Unit", typeof(string));
+                            dtVendor.Columns.Add("Qty", typeof(decimal));
                             dtVendor.Columns.Add("InvoiceDate", typeof(DateTime));
                             dtVendor.Columns.Add("PurchaseNo", typeof(int));
                             dtVendor.Columns.Add("InvoiceNo", typeof(string));
@@ -5776,6 +5778,7 @@ namespace PosBranch_Win.Master
                                     vRow["VendorName"] = vDet.VendorName ?? string.Empty;
                                     vRow["Cost"] = vDet.Cost;
                                     vRow["Unit"] = vDet.Unit ?? string.Empty;
+                                    vRow["Qty"] = (object)vDet.Qty ?? DBNull.Value;
                                     vRow["InvoiceDate"] = vDet.InvoiceDate;
                                     vRow["PurchaseNo"] = vDet.PurchaseNo;
                                     vRow["InvoiceNo"] = vDet.InvoiceNo ?? string.Empty;
@@ -7141,6 +7144,18 @@ namespace PosBranch_Win.Master
                 return;
             }
 
+            ultraGrid2.InitializeLayout += (sender, e) =>
+            {
+                var columns = e.Layout.Bands[0].Columns;
+                if (columns.Exists("Qty"))
+                {
+                    var qtyColumn = columns["Qty"];
+                    qtyColumn.Width = 75;
+                    qtyColumn.Format = "0.############################";
+                    qtyColumn.CellAppearance.TextHAlign = HAlign.Right;
+                }
+            };
+
             // Configure the grid appearance
             ultraGrid2.DisplayLayout.Override.AllowAddNew = AllowAddNew.No;
             ultraGrid2.DisplayLayout.Override.AllowDelete = DefaultableBoolean.False;
@@ -7280,6 +7295,7 @@ namespace PosBranch_Win.Master
             dt.Columns.Add("VendorName", typeof(string));
             dt.Columns.Add("Cost", typeof(double));
             dt.Columns.Add("Unit", typeof(string));
+            dt.Columns.Add("Qty", typeof(decimal));
             dt.Columns.Add("InvoiceDate", typeof(DateTime));
             dt.Columns.Add("PurchaseNo", typeof(int));
             dt.Columns.Add("InvoiceNo", typeof(string));
@@ -11755,6 +11771,7 @@ namespace PosBranch_Win.Master
             dt.Columns.Add("VendorName", typeof(string));
             dt.Columns.Add("Cost", typeof(double));
             dt.Columns.Add("Unit", typeof(string));
+            dt.Columns.Add("Qty", typeof(decimal));
             dt.Columns.Add("InvoiceDate", typeof(DateTime));
             dt.Columns.Add("PurchaseNo", typeof(int));
             dt.Columns.Add("InvoiceNo", typeof(string));
