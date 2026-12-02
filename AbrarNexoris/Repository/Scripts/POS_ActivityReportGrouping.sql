@@ -90,6 +90,9 @@ BEGIN
                       (N'StockAdjustmentMaster',N'StockTransferMaster',N'VendorPaymentMaster',N'CustomerReceiptMaster',
                        N'CreditNoteMaster',N'DebitNoteMaster',N'TransporterReceiptMaster',N'OfficeSuppliesMaster',
                        N'OfficeSuppliesWithdrawMaster',N'VanSaleStockMaster',N'MobileOrderMaster',N'ManualPartyBalance'))))
+         OR (h.SourceTable=N'ShiftClosing' AND d.SourceTable=N'ShiftClosingDenominations'
+             AND h.ActionType='SAVE' AND d.ActionType='SAVE' AND h.DocumentNo=d.DocumentNo
+             AND h.ActivityDate<=d.ActivityDate)
          OR (d.SourceTable=N'Vouchers' AND
                (d.DocumentNo=h.DocumentNo OR
                 CHARINDEX(N' | voucherid='+d.DocumentNo+N' | ', LOWER(N' | '+h.Details+N' | '))>0) AND

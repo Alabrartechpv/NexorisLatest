@@ -513,7 +513,8 @@ BEGIN
            OR e.Source LIKE @Filter ESCAPE N'~' OR actor.UserName LIKE @Filter ESCAPE N'~'
            OR actor.CounterName LIKE @Filter ESCAPE N'~'
            OR EXISTS (SELECT 1 FROM #ActivityImages child WHERE child.AnchorId=COALESCE(log.EventId,e.AuditGroupId)
-                      AND (child.Details LIKE @Filter ESCAPE N'~' OR child.DocumentNo LIKE @Filter ESCAPE N'~')))
+                      AND (child.Details LIKE @Filter ESCAPE N'~' OR child.DocumentNo LIKE @Filter ESCAPE N'~'
+                           OR (child.SourceTable=N'ShiftClosingDenominations' AND child.Module LIKE @Filter ESCAPE N'~'))))
     OPTION (RECOMPILE);
 
     IF @IncludeGroupedDetails = 1
@@ -532,6 +533,9 @@ BEGIN
                    OR (r.ActionType=N'SAVE' AND a.RowVersion=N'After' AND
                        ((r.Module=N'Sales Invoice' AND a.SourceTable IN (N'SMaster',N'SDetails'))
                         OR (r.Module=N'Purchase Invoice' AND a.SourceTable IN (N'PMaster',N'PDetails'))
+                        OR (r.Module=N'Sales Return' AND a.SourceTable IN (N'SReturnMaster',N'SReturnDetails'))
+                        OR (r.Module=N'Shift Closing' AND a.SourceTable=N'ShiftClosingDenominations'
+                            AND a.ActionType=N'SAVE')
                         OR (r.Module IN (N'General Payment',N'General Receipt') AND a.Module=r.Module
                             AND a.SourceTable=N'Vouchers' AND a.ActionType=N'SAVE')
                         OR (r.Module=N'Journal' AND a.SourceTable=N'Vouchers' AND a.Module=N'Journal Posting'

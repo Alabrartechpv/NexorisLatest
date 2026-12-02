@@ -81,7 +81,7 @@ namespace Repository.MasterRepositry
             return "success";
         }
 
-        public ItemGet GetByIdItem(int selectedId)
+        public ItemGet GetByIdItem(int selectedId, bool includeVendorQuantities = false)
         {
             ItemGet item = new ItemGet();
             ItemMasterPriceSettings itemp = new ItemMasterPriceSettings();
@@ -157,6 +157,10 @@ namespace Repository.MasterRepositry
                         if ((ds != null) && (ds.Tables.Count > 2) && (ds.Tables[2] != null) && (ds.Tables[2].Rows.Count > 0))
                         {
                             item.ListVendor = ds.Tables[2].ToArrayOfObject<VendorDetailsForItemmaster>();
+                            if (includeVendorQuantities && item.ListVendor.Any(vendor => !vendor.Qty.HasValue))
+                            {
+                                LoadVendorPurchaseQuantities(item.ItemId, item.ListVendor);
+                            }
                         }
 
                         // Fetch Alternative Barcodes natively via Stored Procedure (4th result set)
@@ -185,6 +189,49 @@ namespace Repository.MasterRepositry
                     DataConnection.Close();
             }
             return item;
+        }
+
+        private void LoadVendorPurchaseQuantities(int itemId, VendorDetailsForItemmaster[] vendors)
+        {
+            const string sql = @"
+                SELECT pm.Pid, pm.PurchaseNo, pm.LedgerID, pd.Unit, pd.Cost, pd.Qty
+                FROM PDetails pd
+                INNER JOIN PMaster pm ON pd.PurchaseNo = pm.PurchaseNo
+                    AND pd.CompanyId = pm.CompanyId
+                    AND pd.BranchID = pm.BranchId
+                    AND pd.FinYearId = pm.FinYearId
+                WHERE pd.ItemID = @ItemId
+                    AND pd.CompanyId = @CompanyId
+                    AND pd.BranchID = @BranchId";
+
+            try
+            {
+                var purchaseLines = DataConnection.Query<VendorDetailsForItemmaster>(sql, new
+                {
+                    ItemId = itemId,
+                    CompanyId = Convert.ToInt32(DataBase.CompanyId),
+                    BranchId = Convert.ToInt32(DataBase.BranchId)
+                }).ToLookup(line => new { line.PurchaseNo, line.LedgerID, line.Cost });
+
+                foreach (var vendor in vendors.Where(vendor => !vendor.Qty.HasValue))
+                {
+                    var quantities = purchaseLines[new { vendor.PurchaseNo, vendor.LedgerID, vendor.Cost }]
+                        .Where(line => (vendor.Pid <= 0 || line.Pid == vendor.Pid)
+                            && string.Equals(line.Unit?.Trim(), vendor.Unit?.Trim(), StringComparison.OrdinalIgnoreCase))
+                        .Select(line => line.Qty)
+                        .Distinct()
+                        .Take(2)
+                        .ToArray();
+
+                    // A legacy vendor row may not identify a unique purchase line.
+                    if (quantities.Length == 1)
+                        vendor.Qty = quantities[0];
+                }
+            }
+            catch (SqlException ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Error loading vendor purchase quantities: {ex.Message}");
+            }
         }
 
         public ItemMasterPriceSettings GetByIdItemPrice(int selectedId)

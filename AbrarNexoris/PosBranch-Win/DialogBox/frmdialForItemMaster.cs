@@ -3525,7 +3525,7 @@ namespace PosBranch_Win.DialogBox
                 // Set loading flag to prevent synchronization during loading
                 ItemMaster.SetLoadingFlag(true);
 
-                ItemGet getItem = ItemREpo.GetByIdItem(ItemID);
+                ItemGet getItem = ItemREpo.GetByIdItem(ItemID, includeVendorQuantities: true);
 
                 // Determine base unit rows (prefer UnitId == BaseUnitId, fallback to Packing == 1, then first row)
                 ItemMasterPriceSettings[] baseUnitList = new ItemMasterPriceSettings[0];
@@ -4033,6 +4033,7 @@ namespace PosBranch_Win.DialogBox
                 dtVendors.Columns.Add("VendorName", typeof(string));
                 dtVendors.Columns.Add("Cost", typeof(double));
                 dtVendors.Columns.Add("Unit", typeof(string));
+                dtVendors.Columns.Add("Qty", typeof(decimal));
                 dtVendors.Columns.Add("InvoiceDate", typeof(DateTime));
                 dtVendors.Columns.Add("PurchaseNo", typeof(int));
                 dtVendors.Columns.Add("InvoiceNo", typeof(string));
@@ -4051,6 +4052,7 @@ namespace PosBranch_Win.DialogBox
                             row["VendorName"] = vendor.VendorName;
                             row["Cost"] = vendor.Cost;
                             row["Unit"] = vendor.Unit;
+                            row["Qty"] = (object)vendor.Qty ?? DBNull.Value;
                             row["InvoiceDate"] = vendor.InvoiceDate;
                             row["PurchaseNo"] = vendor.PurchaseNo;
                             row["InvoiceNo"] = vendor.InvoiceNo;

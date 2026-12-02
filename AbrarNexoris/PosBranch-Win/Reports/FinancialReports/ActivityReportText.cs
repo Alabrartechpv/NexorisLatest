@@ -284,11 +284,13 @@ namespace PosBranch_Win.Reports.FinancialReports
 
         internal static string SavedForm(string module, string notes, IEnumerable<DataRow> captured, object amount)
         {
-            if (IsInvoice(module))
+            if (IsInvoice(module) || (module == "Sales Return" && captured.Any()))
             {
-                string invoice = string.Join(Environment.NewLine, SavedInvoice(module, notes, captured, amount)
+                var details = module == "Sales Return" ? SavedSalesReturn(captured, amount)
+                    : SavedInvoice(module, notes, captured, amount);
+                string snapshot = string.Join(Environment.NewLine, details
                     .Select(detail => detail.Line.HasValue ? $"{detail.Record}: {detail.Text}" : detail.Text));
-                return invoice.Length > 0 ? invoice : Summary("SAVE", module, notes, amount);
+                return snapshot.Length > 0 ? snapshot : Summary("SAVE", module, notes, amount);
             }
 
             string returnGrid = module == "Purchase Return" ? ReturnGridSnapshot(notes) : string.Empty;
@@ -327,6 +329,22 @@ namespace PosBranch_Win.Reports.FinancialReports
             }
 
             string summary = SummarizeValues(fields, "Saved", null);
+            if (module == "Shift Closing")
+            {
+                var denominationAmounts = captured
+                    .Where(row => Convert.ToString(row["Module"]) == "Shift Denomination" &&
+                        Convert.ToString(row["ActionType"]) == "SAVE" && Convert.ToString(row["RowVersion"]) == "After")
+                    .Select(row => Find(Parse(Convert.ToString(row["Details"])), "amount", "totalamount"))
+                    .Select(value => decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture,
+                        out decimal parsed) ? (decimal?)parsed : null)
+                    .ToArray();
+                if (denominationAmounts.Length > 0 && denominationAmounts.All(value => value.HasValue))
+                {
+                    string total = $"Total {denominationAmounts.Sum():N2}";
+                    return summary.Length > 0 ? summary + " · " + total : total;
+                }
+            }
+
             return summary.Length > 0 ? summary : Summary("SAVE", module, notes, amount);
         }
 
@@ -453,6 +471,51 @@ namespace PosBranch_Win.Reports.FinancialReports
                     parts.Add(amountCaption + " " + DisplayValue(amountCaption, item.Amount));
                 if (parts.Count > 0)
                     yield return new Detail("Item line", line.Key, item.Item ?? "Item", string.Join(" · ", parts));
+            }
+        }
+
+        private static IEnumerable<Detail> SavedSalesReturn(IEnumerable<DataRow> captured, object total)
+        {
+            var images = captured.Select(row => new Image(row)).Where(image => image.Version == "After").ToList();
+            var header = images.LastOrDefault(image => image.Module == "Sales Return");
+            var headerFields = new List<string>();
+            if (header != null)
+            {
+                string customer = Find(header.Values, "customername", "partyname");
+                string payment = Find(header.Values, "paymodename", "paymode", "mode");
+                if (customer.Length > 0)
+                    headerFields.Add("Customer " + customer);
+                if (payment.Length > 0)
+                    headerFields.Add("Payment method " + payment);
+            }
+            if (total != DBNull.Value)
+                headerFields.Add($"Amount {total:N2}");
+            if (headerFields.Count > 0)
+                yield return new Detail("Saved", null, "Sales Return", string.Join(" · ", headerFields));
+
+            var lines = new SortedDictionary<long, Dictionary<string, string>>();
+            foreach (Image image in images.Where(image => image.Module == "Sales Return Detail"))
+            {
+                if (long.TryParse(Find(image.Values, "slno"), NumberStyles.Integer, CultureInfo.InvariantCulture, out long line))
+                    lines[line] = image.Values;
+            }
+
+            foreach (var line in lines)
+            {
+                string item = Find(line.Value, "itemname", "description");
+                string qty = Find(line.Value, "qty", "quantity");
+                string amount = Find(line.Value, "amount", "netamount", "totalamount");
+                string returned = Find(line.Value, "returnqty");
+
+                var parts = new List<string>();
+                if (qty.Length > 0)
+                    parts.Add("Qty " + DisplayValue("Qty", qty));
+                if (amount.Length > 0)
+                    parts.Add("Amount " + DisplayValue("Amount", amount));
+                if (returned.Length > 0)
+                    parts.Add("Returned " + DisplayValue("Returned", returned));
+                if (parts.Count > 0)
+                    yield return new Detail("Item line", line.Key, item.Length > 0 ? item : $"Line {line.Key}", string.Join(" · ", parts));
             }
         }
 
