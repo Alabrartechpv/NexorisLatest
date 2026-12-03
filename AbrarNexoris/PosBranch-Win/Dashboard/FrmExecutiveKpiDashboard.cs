@@ -373,7 +373,7 @@ namespace PosBranch_Win.Dashboard
             var allCards = new List<Control>
             {
                 // 1. Total Stock Value
-                CreateKpiCard("1. Total Stock Value", "Total warehouse stock valued at purchase cost", FormatCurr(_model.TotalStockCostValue), $"Items: {_model.TotalStockItemCount:N0} | Units: {_model.TotalStockQuantity:N0}", Color.FromArgb(41, 128, 185), () => DrillDown("StockValuation")),
+                CreateKpiCard("1. Total Stock Value", "Total warehouse stock valued at purchase cost", FormatCurr(_model.TotalStockCostValue), $"Items: {_model.TotalStockItemCount:N0} | Units: {_model.TotalStockQuantity:N0}", Color.FromArgb(41, 128, 185), () => DrillDown("TotalStockValue")),
                 
                 // 2. Stock Profit Potential
                 CreateKpiCard("2. Stock Potential Profit", "Estimated gross profit on 100% stock liquidation", FormatCurr(_model.StockProfitPotential), $"Retail: {FormatCurr(_model.TotalStockRetailValue)}", Color.FromArgb(39, 174, 96), () => DrillDown("StockValuation")),
@@ -903,6 +903,13 @@ namespace PosBranch_Win.Dashboard
 
                 switch (target)
                 {
+                    case "TotalStockValue":
+                        if (_openFormInTab != null && Application.OpenForms.OfType<Home>().FirstOrDefault() is Home stockHome)
+                        {
+                            stockHome.OpenDashboardStockValuation(_model);
+                            return;
+                        }
+                        goto case "StockValuation";
                     case "StockValuation":
                         formToOpen = new Reports.InventoryReport.frmStockValuationReport("All Items", _model.GroupId, _model.CategoryId);
                         title = "Stock Valuation Report";
@@ -981,6 +988,11 @@ namespace PosBranch_Win.Dashboard
                     case "SalesDetailsReport":
                         DateTime salesFrom = _model != null && _model.FromDate > DateTime.MinValue ? _model.FromDate : new DateTime(1990, 1, 1);
                         DateTime salesTo = _model != null && _model.ToDate > DateTime.MinValue ? _model.ToDate : DateTime.Today;
+                        if (_openFormInTab != null && Application.OpenForms.OfType<Home>().FirstOrDefault() is Home salesHome)
+                        {
+                            salesHome.OpenDashboardSalesDetails(salesFrom, salesTo);
+                            return;
+                        }
                         formToOpen = new Reports.SalesReports.frmSalesReportMasterDetail(salesFrom, salesTo);
                         title = "Sales Details Report";
                         break;
@@ -1022,6 +1034,11 @@ namespace PosBranch_Win.Dashboard
                         title = "Sales Profit Report";
                         break;
                     case "PurchaseDetailsReport":
+                        if (_openFormInTab != null && Application.OpenForms.OfType<Home>().FirstOrDefault() is Home home)
+                        {
+                            home.OpenDashboardPurchaseDetails(_model);
+                            return;
+                        }
                         formToOpen = new Reports.PurchaseReports.frmPurchaseReportDetails { DashboardSnapshot = _model };
                         title = "Purchase Details";
                         break;

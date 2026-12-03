@@ -6272,7 +6272,9 @@ namespace PosBranch_Win.Transaction
             AddTextChange(changes, "cmpPrice", _activityPriceLevel, GetCurrentPriceLevelText());
             AddTextChange(changes, "cmbPaymt", oldMaster != null ? GetSalesMasterPaymentLogText(oldMaster) : _activityPaymentMode, GetSalesMasterPaymentLogText(sales));
             AddTextChange(changes, "txtDisc", oldMaster != null ? FormatAmount(Convert.ToDecimal(oldMaster.DiscountAmt)) : _activityDiscount, GetCurrentDiscountText());
-            AddTextChange(changes, "textBoxround", oldMaster != null ? FormatAmount(Convert.ToDecimal(oldMaster.RoundOff)) : _activityRoundOff, GetCurrentRoundOffText());
+            decimal previousRounding = oldMaster != null ? Convert.ToDecimal(oldMaster.RoundOff) : ParseDecimal(_activityRoundOff);
+            decimal savedRounding = sales != null ? Convert.ToDecimal(sales.RoundOff) : ParseDecimal(GetCurrentRoundOffText());
+            AddNumericChange(changes, "textBoxround", previousRounding, savedRounding);
             AddTextChange(changes, "textBoxhold", _activityHoldText, GetCurrentHoldText());
             AddTextChange(changes, "Status", oldMaster != null ? oldMaster.Status : _activityStatus, sales != null ? sales.Status : string.Empty);
 
