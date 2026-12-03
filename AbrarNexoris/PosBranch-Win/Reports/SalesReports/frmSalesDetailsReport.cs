@@ -123,6 +123,12 @@ namespace PosBranch_Win.Reports.SalesReports
 
             InitializeComponent();
 
+            var actions = new Control[] { btnViewGrid, btnPreviewGrid, btnPreviewReport, btnExportExcel, btnClearFilters };
+            ultraPanelActionBar.ClientArea.SizeChanged += (sender, e) => LayoutActions(actions);
+            ultraPanelSelection.ClientArea.SizeChanged += (sender, e) => LayoutSelection();
+            LayoutActions(actions);
+            LayoutSelection();
+
             Load += FrmSalesReportMasterDetail_Load;
             FormClosed += FrmSalesReportMasterDetail_FormClosed;
             KeyDown += FrmSalesReportMasterDetail_KeyDown;
@@ -1329,16 +1335,56 @@ namespace PosBranch_Win.Reports.SalesReports
             if (btn_Category != null) btn_Category.Visible = isActive;
             if (btnClearGroupCategory != null) btnClearGroupCategory.Visible = isActive;
 
-            if (ultraPanelSelection != null)
+            LayoutSelection();
+            UpdateGroupCategoryColumnVisibility();
+        }
+
+        private void LayoutSelection()
+        {
+            int width = ultraPanelSelection.ClientArea.ClientSize.Width;
+            bool compact = width < 810;
+            bool wrapCategory = width < 740;
+            int offset = compact ? 32 : 0;
+
+            lblSalesType.Location = compact ? new Point(20, 78) : new Point(585, 15);
+            cmbSalesType.Location = compact ? new Point(90, 76) : new Point(660, 13);
+            chkActiveGroupCategory.Location = compact ? new Point(250, 78) : new Point(585, 46);
+
+            lblGroup.Top = 78 + offset;
+            txt_Group.Top = btn_Group.Top = 76 + offset;
+            int categoryTop = 76 + offset + (wrapCategory ? 32 : 0);
+            lblCategory.Location = new Point(wrapCategory ? 20 : 330, categoryTop + 2);
+            txt_Category.Location = new Point(wrapCategory ? 115 : 425, categoryTop);
+            btn_Category.Location = new Point(wrapCategory ? 305 : 615, categoryTop);
+            btnClearGroupCategory.Location = new Point(wrapCategory ? 350 : 660, categoryTop);
+
+            ultraPanelSelection.Height = chkActiveGroupCategory.Checked ? categoryTop + 34 : 80 + offset;
+        }
+
+        private void LayoutActions(Control[] actions)
+        {
+            const int margin = 10;
+            const int gap = 8;
+            int right = ultraPanelActionBar.ClientArea.ClientSize.Width - margin;
+            int left = margin;
+            int top = gap;
+            int rowHeight = btnViewGrid.Height + gap;
+            foreach (Control action in actions)
             {
-                ultraPanelSelection.Height = isActive ? 110 : 80;
-                if (ultraPanelActionBar != null)
+                if (left > margin && left + action.Width > right)
                 {
-                    ultraPanelActionBar.Location = new Point(0, ultraPanelSelection.Height);
+                    left = margin;
+                    top += rowHeight;
                 }
+
+                action.Location = new Point(left, top);
+                left = action.Right + gap;
             }
 
-            UpdateGroupCategoryColumnVisibility();
+            btnHideSelection.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            int toggleLeft = Math.Max(margin, right - btnHideSelection.Width);
+            btnHideSelection.Location = new Point(toggleLeft, toggleLeft < left ? top + rowHeight : top);
+            ultraPanelActionBar.Height = btnHideSelection.Bottom + gap + 1;
         }
 
         private void UpdateGroupCategoryColumnVisibility()

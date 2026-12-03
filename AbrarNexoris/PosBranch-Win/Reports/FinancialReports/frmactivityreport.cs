@@ -405,7 +405,11 @@ namespace PosBranch_Win.Reports.FinancialReports
                 if (itemName.Length > 0 && changeText.Length > 0)
                     changeText = $"{itemName} — {changeText}";
 
-                row[Snapshot] = changeText.Length > 0 ? changeText : action == "UPDATE"
+                string snapshot = action == "UPDATE" && module == "Sales Invoice"
+                    ? ActivityReportText.SalesInvoiceUpdate(source == "Activity log" ? notes : string.Empty,
+                        captured, row["Amount"], changeText)
+                    : changeText;
+                row[Snapshot] = snapshot.Length > 0 ? snapshot : action == "UPDATE"
                     ? "No field changes recorded." : ActivityReportText.Summary(action, module, notes, row["Amount"]);
                 if (action != "DELETE")
                     row[ChangesColumn] = ActivityReportText.ShortDetailText(changeText);

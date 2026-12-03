@@ -1239,6 +1239,48 @@ namespace PosBranch_Win
         public void OpenFormInTabSafe(Form formToOpen, string tabName) =>
             OpenOrActivateFormTab(formToOpen, tabName);
 
+        internal void OpenDashboardPurchaseDetails(ExecutiveKpiModel dashboard)
+        {
+            const string reportKey = "Purchase Details";
+            var report = new Reports.PurchaseReports.frmPurchaseReportDetails { DashboardSnapshot = dashboard };
+            if (!(OpenOrActivateFormTab(report, reportKey, reportKey) is Reports.PurchaseReports.frmPurchaseReportDetails openedReport))
+                return;
+
+            openedReport.DashboardSnapshot = dashboard;
+            ShowPinnedDashboardNavigator("Purchase", reportKey);
+        }
+
+        internal void OpenDashboardStockValuation(ExecutiveKpiModel dashboard)
+        {
+            const string reportKey = "StockValuationReport";
+            var report = new Reports.InventoryReport.frmStockValuationReport("All Items", dashboard.GroupId, dashboard.CategoryId)
+            {
+                DashboardSnapshot = dashboard
+            };
+            if (!(OpenOrActivateFormTab(report, "Stock Valuation Report", reportKey) is Reports.InventoryReport.frmStockValuationReport openedReport))
+                return;
+
+            openedReport.DashboardSnapshot = dashboard;
+            ShowPinnedDashboardNavigator("Item", reportKey);
+        }
+
+        internal void OpenDashboardSalesDetails(DateTime fromDate, DateTime toDate)
+        {
+            const string reportKey = "Sales Details";
+            var report = new Reports.SalesReports.frmSalesReportMasterDetail(fromDate, toDate);
+            if (OpenOrActivateFormTab(report, reportKey, reportKey) != null)
+                ShowPinnedDashboardNavigator("Sales", reportKey);
+        }
+
+        private void ShowPinnedDashboardNavigator(string category, string reportKey)
+        {
+            _isReportNavigatorPinned = true;
+            ShowReportNavigator(category);
+            UpdateReportNavigatorPinButtonState();
+            var group = ultraExplorerBarReportNavigator?.Groups[$"Grp_{category}"];
+            SetActiveReportNavigatorItem(group?.Items[reportKey]);
+        }
+
         internal void OpenStockAdjustmentForItem(int itemId, string barcode, string description, string unit, decimal stock)
         {
             var stockAdjustment = OpenOrActivateFormTab(new FrmStockAdjustment(), "Stock Adjustment", "stockadjustment") as FrmStockAdjustment;
@@ -6971,7 +7013,6 @@ namespace PosBranch_Win
 
             if (panelReportNavigatorWrapper != null)
                 panelReportNavigatorWrapper.Visible = true;
-                panelReportNavigatorWrapper.BringToFront();
 
             _isReportNavigatorVisible = true;
             ApplyReportNavigatorPermissions();

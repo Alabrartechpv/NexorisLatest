@@ -264,7 +264,12 @@ namespace PosBranch_Win.Reports.FinancialReports
                         normalized.Equals("Total", StringComparison.OrdinalIgnoreCase) ||
                         normalized.Equals("SPrice", StringComparison.OrdinalIgnoreCase))
                         continue;
-                    changes.Add($"{label} {match.Groups["before"].Value} → {match.Groups["after"].Value}");
+                    string before = match.Groups["before"].Value;
+                    string after = match.Groups["after"].Value;
+                    if (IsRoundingField(normalized) && SameRoundingValue(before, after))
+                        continue;
+
+                    changes.Add($"{label} {before} → {after}");
                 }
 
                 if (changes.Count > 0)
@@ -272,7 +277,75 @@ namespace PosBranch_Win.Reports.FinancialReports
             }
         }
 
+        private static bool IsRoundingField(string field) =>
+            field.Equals("rounding", StringComparison.OrdinalIgnoreCase) ||
+            field.Equals("roundoff", StringComparison.OrdinalIgnoreCase) ||
+            field.Equals("roundamount", StringComparison.OrdinalIgnoreCase);
+
+        private static bool SameRoundingValue(string before, string after)
+        {
+            bool ParseNumber(string text, out decimal value)
+            {
+                text = text.Trim().Trim('"');
+                return decimal.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value) ||
+                    decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+            }
+
+            return ParseNumber(before, out decimal oldValue) && ParseNumber(after, out decimal newValue) &&
+                oldValue == newValue;
+        }
+
         internal static bool IsInvoice(string module) => module == "Sales Invoice" || module == "Purchase Invoice";
+
+        internal static string SalesInvoiceUpdate(string notes, IEnumerable<DataRow> captured, object amount, string changes)
+        {
+            var images = captured.Select(row => new Image(row)).Where(image => image.Version == "After").ToList();
+            var header = images.OrderBy(image => image.Date).LastOrDefault(image => image.Module == "Sales Invoice");
+            string customer = header == null ? string.Empty : Find(header.Values, "customername", "partyname");
+
+            // The activity log prefix contains the invoice number, customer, and payment method.
+            if (customer.Length == 0)
+            {
+                var prefix = notes.Split(new[] { '\r', '\n' }, 2)[0].Split(new[] { " | " }, 4, StringSplitOptions.None);
+                if (prefix.Length == 4)
+                    customer = prefix[1].Trim();
+            }
+
+            var items = new List<string>();
+            bool readingItems = false;
+            foreach (string line in notes.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string text = line.Trim();
+                if (text.Equals("Items:", StringComparison.OrdinalIgnoreCase))
+                    readingItems = true;
+                else if (text.Equals("Changes:", StringComparison.OrdinalIgnoreCase))
+                    break;
+                else if (readingItems && text.Length >= 4 && text.StartsWith("- \"", StringComparison.Ordinal) && text.EndsWith("\"", StringComparison.Ordinal))
+                    items.Add(text.Substring(3, text.Length - 4));
+            }
+            if (items.Count == 0)
+            {
+                items.AddRange(images.Where(image => image.Module == "Sales Invoice Detail")
+                    .GroupBy(image => Find(image.Values, "slno", "itemid"))
+                    .Select(line => line.OrderBy(image => image.Date).Last())
+                    .Select(image => Find(image.Values, "itemname", "description")));
+            }
+
+            var context = new List<string>();
+            if (customer.Length > 0)
+                context.Add("Customer " + customer);
+            if (amount != DBNull.Value)
+                context.Add($"Total amount {amount:N2}");
+            string itemNames = string.Join(", ", items.Where(item => !string.IsNullOrWhiteSpace(item))
+                .Distinct(StringComparer.OrdinalIgnoreCase));
+            if (itemNames.Length > 0)
+                context.Add("Items " + itemNames);
+
+            if (context.Count == 0)
+                return changes;
+            string summary = string.Join(" · ", context);
+            return changes.Length > 0 ? summary + Environment.NewLine + changes : summary;
+        }
 
         private static readonly Regex PurchaseSavedLine = new Regex(
             @"^-\s*(?<line>\d+)\.\s*(?<item>.+?), Qty:\s*(?<qty>[^,]+), Cost:\s*(?<cost>[^,]+).*?, NetAmt:\s*(?<amount>[^,]+)",
@@ -505,11 +578,14 @@ namespace PosBranch_Win.Reports.FinancialReports
                 string item = Find(line.Value, "itemname", "description");
                 string qty = Find(line.Value, "qty", "quantity");
                 string amount = Find(line.Value, "amount", "netamount", "totalamount");
+                string unitPrice = Find(line.Value, "salesprice", "unitprice", "sprice");
                 string returned = Find(line.Value, "returnqty");
 
                 var parts = new List<string>();
                 if (qty.Length > 0)
                     parts.Add("Qty " + DisplayValue("Qty", qty));
+                if (unitPrice.Length > 0)
+                    parts.Add("Unit price " + DisplayValue("Unit price", unitPrice));
                 if (amount.Length > 0)
                     parts.Add("Amount " + DisplayValue("Amount", amount));
                 if (returned.Length > 0)
@@ -723,7 +799,8 @@ namespace PosBranch_Win.Reports.FinancialReports
             {
                 string oldValue = Find(before, entry.Key);
                 string newValue = Find(after, entry.Key);
-                if (!string.Equals(oldValue, newValue, StringComparison.Ordinal))
+                if (!string.Equals(oldValue, newValue, StringComparison.Ordinal) &&
+                    !(IsRoundingField(entry.Key) && SameRoundingValue(oldValue, newValue)))
                     yield return (entry.Key,
                         FieldChangeText(entry.Label, oldValue, newValue, entry.Key));
             }

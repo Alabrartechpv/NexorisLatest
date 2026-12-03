@@ -1395,6 +1395,8 @@ namespace PosBranch_Win.Reports.InventoryReport
         // ════════════════════════════════════════════════════════════
         //  Button styling
         // ════════════════════════════════════════════════════════════
+        private Control reportsButton;
+
         private void StyleButtons()
         {
             StyleButton(btnSearch);
@@ -1408,16 +1410,36 @@ namespace PosBranch_Win.Reports.InventoryReport
                 Name = "btnReports",
                 Text = "Reports",
                 Size = new Size(108, 28),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Cursor = Cursors.Hand
             };
-            var filters = panelFilters.ClientArea;
-            reports.Location = new Point(filters.ClientSize.Width - reports.Width - 16, 13);
             StyleButton(reports);
             reports.Appearance.FontData.Bold = DefaultableBoolean.True;
             reports.Click += (sender, e) => Application.OpenForms.OfType<Home>().FirstOrDefault()?.ShowItemReportTiles(DashboardSnapshot);
-            filters.Controls.Add(reports);
-            reports.BringToFront();
+            reportsButton = reports;
+            panelFilters.ClientArea.Controls.Add(reports);
+            panelFilters.ClientArea.SizeChanged += (sender, e) => LayoutFilterActions();
+            LayoutFilterActions();
+        }
+
+        private void LayoutFilterActions()
+        {
+            if (reportsButton == null)
+                return;
+
+            const int gap = 8;
+            int width = panelFilters.ClientArea.ClientSize.Width;
+            bool compact = width < 1110;
+            txtSearch.Width = Math.Min(210, Math.Max(60, width - txtSearch.Left - 16));
+            int left = compact ? 15 : 630;
+            int top = compact ? 96 : 56;
+            foreach (Control action in new Control[] { btnSearch, btnReset, btnExport, btnPrint, btnClose })
+            {
+                action.Location = new Point(left, top);
+                left = action.Right + gap;
+            }
+
+            reportsButton.Location = compact ? new Point(left, top) : new Point(width - reportsButton.Width - 16, 13);
+            panelFilters.Height = compact ? top + reportsButton.Height + 13 : 100;
         }
 
         private static void StyleButton(Infragistics.Win.Misc.UltraButton btn)
@@ -1890,6 +1912,8 @@ namespace PosBranch_Win.Reports.InventoryReport
                 lblSearch.Location = new Point(585, 20);
                 txtSearch.Location = new Point(640, 16);
             }
+
+            LayoutFilterActions();
         }
 
         private void TxtSearch_TextChanged(object sender, EventArgs e)

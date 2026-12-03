@@ -120,14 +120,46 @@ namespace PosBranch_Win.Reports.PurchaseReports
                 Name = "btnReports",
                 Text = "Reports",
                 Size = new Size(108, btnToggleSelection.Height),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Cursor = Cursors.Hand
             };
-            reports.Location = new Point(btnToggleSelection.Left - reports.Width - 8, btnToggleSelection.Top);
             StyleClassicButton(reports);
             reports.Appearance.FontData.Bold = DefaultableBoolean.True;
             reports.Click += (sender, e) => Application.OpenForms.OfType<Home>().FirstOrDefault()?.ShowReportTiles("Purchase", DashboardSnapshot);
             ultraPanelAction.ClientArea.Controls.Add(reports);
+
+            btnToggleSelection.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            var mainActions = new Control[] { btnSearch, btnRefresh, btnPrint, btnExport, btnClearFilters };
+            ultraPanelAction.ClientArea.SizeChanged += (sender, e) => LayoutReportActions(mainActions, reports);
+            LayoutReportActions(mainActions, reports);
+        }
+
+        private void LayoutReportActions(Control[] mainActions, Control reports)
+        {
+            const int margin = 10;
+            const int gap = 8;
+            int right = ultraPanelAction.ClientArea.ClientSize.Width - margin;
+            int left = margin;
+            int top = gap;
+            int rowHeight = mainActions.Max(button => button.Height) + gap;
+
+            foreach (Control button in mainActions)
+            {
+                if (left > margin && left + button.Width > right)
+                {
+                    left = margin;
+                    top += rowHeight;
+                }
+                button.Location = new Point(left, top);
+                left = button.Right + gap;
+            }
+
+            int reportLeft = Math.Max(margin, right - btnToggleSelection.Width - gap - reports.Width);
+            if (reportLeft < left)
+                top += rowHeight;
+
+            reports.Location = new Point(reportLeft, top);
+            btnToggleSelection.Location = new Point(reports.Right + gap, top);
+            ultraPanelAction.Height = btnToggleSelection.Bottom + gap + 1;
         }
         #endregion
 
@@ -2927,6 +2959,7 @@ namespace PosBranch_Win.Reports.PurchaseReports
             ultraPanelControls.ClientArea.Controls.Add(btnClearGroupCategory);
 
             SetupGroupCategoryAutoComplete();
+            ultraPanelControls.ClientArea.SizeChanged += (sender, e) => LayoutGroupCategoryControls();
             UpdateGroupCategoryControlVisibility();
         }
 
@@ -3057,12 +3090,18 @@ namespace PosBranch_Win.Reports.PurchaseReports
             if (btn_Category != null) btn_Category.Visible = isActive;
             if (btnClearGroupCategory != null) btnClearGroupCategory.Visible = isActive;
 
-            if (ultraPanelControls != null)
-            {
-                ultraPanelControls.Height = isActive ? 110 : 78;
-            }
-
+            LayoutGroupCategoryControls();
             UpdateGroupCategoryColumnVisibility();
+        }
+
+        private void LayoutGroupCategoryControls()
+        {
+            bool narrow = ultraPanelControls.ClientArea.ClientSize.Width < 620 + chkActiveGroupCategory.Width;
+            int offset = narrow ? 32 : 0;
+            chkActiveGroupCategory.Location = narrow ? new Point(20, 78) : new Point(620, 46);
+            lblGroup.Top = lblCategory.Top = 78 + offset;
+            txt_Group.Top = btn_Group.Top = txt_Category.Top = btn_Category.Top = btnClearGroupCategory.Top = 76 + offset;
+            ultraPanelControls.Height = (chkActiveGroupCategory.Checked ? 110 : 78) + offset;
         }
 
         private void UpdateGroupCategoryColumnVisibility()
