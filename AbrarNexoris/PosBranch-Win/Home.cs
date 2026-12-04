@@ -43,6 +43,8 @@ namespace PosBranch_Win
         private bool _isReportNavigatorVisible = false;
         private bool _isReportNavigatorPinned = false;
         private Panel _reportNavigatorPinButton;
+        private const string CashInHandReportCategory = "Cash in Hand";
+        private ReportNavigatorDefinition[] _scopedNavigatorReports;
         private string _activeReportNavigatorItemKey = null;
 
         private sealed class ReportNavigatorDefinition
@@ -51,13 +53,15 @@ namespace PosBranch_Win
             public string Text { get; private set; }
             public string Key { get; private set; }
             public string ActionKey { get; private set; }
+            public bool IsReturnReport { get; }
 
-            public ReportNavigatorDefinition(string category, string text, string key, string actionKey = null)
+            public ReportNavigatorDefinition(string category, string text, string key, string actionKey = null, bool isReturnReport = false)
             {
                 Category = category;
                 Text = text;
                 Key = key;
                 ActionKey = string.IsNullOrEmpty(actionKey) ? key : actionKey;
+                IsReturnReport = isReturnReport;
             }
         }
 
@@ -79,24 +83,24 @@ namespace PosBranch_Win
             new ReportNavigatorDefinition("Sales", "Item-wise Sales Summary", "ItemwiseSalesSummaryReport"),
             new ReportNavigatorDefinition("Sales", "Customer-wise Sales Summary", "CustomerwiseSalesSummaryReport"),
             new ReportNavigatorDefinition("Sales", "Salesman-wise Sales Summary", "SalesmanwiseSalesSummaryReport"),
-            new ReportNavigatorDefinition("Sales", "Sales Return Report", "SalesReturnReport", "SalesReturn"),
-            new ReportNavigatorDefinition("Sales", "Sales Return Audit Report", "SalesReturnAuditReport"),
+            new ReportNavigatorDefinition("Sales", "Sales Return Report", "SalesReturnReport", "SalesReturn", isReturnReport: true),
+            new ReportNavigatorDefinition("Sales", "Sales Return Audit Report", "SalesReturnAuditReport", isReturnReport: true),
             new ReportNavigatorDefinition("Sales", "Sales Profit", "SalesProfit"),
             new ReportNavigatorDefinition("Sales", "Salesman Incentive Report", "SalesmanIncentiveReport"),
             new ReportNavigatorDefinition("Sales", "Sales Hold Report", "SalesHoldReport"),
             new ReportNavigatorDefinition("Sales", "Daily Sales", "DSales"),
             new ReportNavigatorDefinition("Sales", "Counter Report", "CounterReport"),
             new ReportNavigatorDefinition("Sales", "Date-wise Sales Report", "DatewiseSalesReport"),
-            new ReportNavigatorDefinition("Sales", "Date-wise Sales Return Report", "DatewiseSalesReturnReport"),
+            new ReportNavigatorDefinition("Sales", "Date-wise Sales Return Report", "DatewiseSalesReturnReport", isReturnReport: true),
             new ReportNavigatorDefinition("Sales", "Date-wise Profit Report", "DatewiseProfitReport"),
             new ReportNavigatorDefinition("Sales", "Date-wise Customer Payment Report", "DatewiseCustomerPaymentReport"),
             new ReportNavigatorDefinition("Purchase", "Purchase Details", "Purchase Details"),
             new ReportNavigatorDefinition("Purchase", "Purchase Audit Report", "PurchaseAuditReport"),
-            new ReportNavigatorDefinition("Purchase", "Purchase Return Report", "PurchaseReturnReport", "PurchaseReturn"),
-            new ReportNavigatorDefinition("Purchase", "Purchase Return Audit Report", "PurchaseReturnAuditReport"),
+            new ReportNavigatorDefinition("Purchase", "Purchase Return Report", "PurchaseReturnReport", "PurchaseReturn", isReturnReport: true),
+            new ReportNavigatorDefinition("Purchase", "Purchase Return Audit Report", "PurchaseReturnAuditReport", isReturnReport: true),
             new ReportNavigatorDefinition("Purchase", "Vendor Purchase Report", "VendorPurchaseReport"),
             new ReportNavigatorDefinition("Purchase", "Date-wise Purchase Report", "DatewisePurchaseReport"),
-            new ReportNavigatorDefinition("Purchase", "Date-wise Purchase Return Report", "DatewisePurchaseReturnReport"),
+            new ReportNavigatorDefinition("Purchase", "Date-wise Purchase Return Report", "DatewisePurchaseReturnReport", isReturnReport: true),
             new ReportNavigatorDefinition("Purchase", "Date-wise Vendor Payment Report", "DatewiseVendorPaymentReport"),
             new ReportNavigatorDefinition("Customer", "Customer Outstanding Listing", "CustomerOutstandingReport"),
             new ReportNavigatorDefinition("Customer", "Customer Receipt Report", "CustomerReceiptReport"),
@@ -1264,21 +1268,72 @@ namespace PosBranch_Win
             ShowPinnedDashboardNavigator("Item", reportKey);
         }
 
-        internal void OpenDashboardSalesDetails(DateTime fromDate, DateTime toDate)
+        internal void OpenDashboardSalesDetails(DateTime fromDate, DateTime toDate, ExecutiveKpiModel dashboard)
         {
             const string reportKey = "Sales Details";
-            var report = new Reports.SalesReports.frmSalesReportMasterDetail(fromDate, toDate);
-            if (OpenOrActivateFormTab(report, reportKey, reportKey) != null)
+            var report = new Reports.SalesReports.frmSalesReportMasterDetail(fromDate, toDate) { DashboardSnapshot = dashboard };
+            if (OpenOrActivateFormTab(report, reportKey, reportKey) is Reports.SalesReports.frmSalesReportMasterDetail openedReport)
+            {
+                openedReport.DashboardSnapshot = dashboard;
                 ShowPinnedDashboardNavigator("Sales", reportKey);
+            }
         }
 
-        private void ShowPinnedDashboardNavigator(string category, string reportKey)
+        internal void OpenDashboardSalesReturn(ExecutiveKpiModel dashboard)
+        {
+            const string reportKey = "DatewiseSalesReturnReport";
+            var report = new Reports.SalesReports.frmdatewisesalesreturnreport { DashboardSnapshot = dashboard };
+            if (OpenOrActivateFormTab(report, "Date-wise Sales Return Report", reportKey) is Reports.SalesReports.frmdatewisesalesreturnreport openedReport)
+            {
+                openedReport.DashboardSnapshot = dashboard;
+                ShowPinnedDashboardNavigator("Sales", reportKey, returnsOnly: true);
+            }
+        }
+
+        internal void OpenDashboardPurchaseReturn(ExecutiveKpiModel dashboard)
+        {
+            var report = new Reports.PurchaseReports.PurchaseReturnReport { DashboardSnapshot = dashboard };
+            if (OpenOrActivateFormTab(report, "Purchase Return Report", "PurchaseReturn") is Reports.PurchaseReports.PurchaseReturnReport openedReport)
+            {
+                openedReport.DashboardSnapshot = dashboard;
+                ShowPinnedDashboardNavigator("Purchase", "PurchaseReturnReport", returnsOnly: true);
+            }
+        }
+
+        internal void OpenDashboardCashInHand(ExecutiveKpiModel dashboard)
+        {
+            const string reportKey = "CashBankBook";
+            var report = new Reports.FinancialReports.FrmCashBankBook
+            {
+                DashboardSnapshot = dashboard,
+                OpenCashInHandOnLoad = true
+            };
+            if (OpenOrActivateFormTab(report, "Cash & Bank Book", reportKey) is Reports.FinancialReports.FrmCashBankBook openedReport)
+            {
+                openedReport.DashboardSnapshot = dashboard;
+                if (!ReferenceEquals(report, openedReport))
+                    openedReport.LoadCashInHand();
+
+                ShowPinnedDashboardNavigator(CashInHandReportCategory, reportKey);
+            }
+        }
+
+        private void ShowPinnedDashboardNavigator(string category, string reportKey, bool returnsOnly = false)
         {
             _isReportNavigatorPinned = true;
-            ShowReportNavigator(category);
+            ShowReportNavigator(category, returnsOnly);
             UpdateReportNavigatorPinButtonState();
-            var group = ultraExplorerBarReportNavigator?.Groups[$"Grp_{category}"];
-            SetActiveReportNavigatorItem(group?.Items[reportKey]);
+            var definition = GetNavigatorReports(category, returnsOnly).FirstOrDefault(report => report.Key == reportKey);
+            if (definition != null)
+                SelectVisibleNavigatorReport(definition);
+        }
+
+        private void SelectVisibleNavigatorReport(ReportNavigatorDefinition report)
+        {
+            var group = ultraExplorerBarReportNavigator?.Groups[$"Grp_{report.Category}"];
+            var item = group?.Items[report.Key];
+            if (group?.Visible == true && item?.Visible == true)
+                SetActiveReportNavigatorItem(item);
         }
 
         internal void OpenStockAdjustmentForItem(int itemId, string barcode, string description, string unit, decimal stock)
@@ -3305,31 +3360,22 @@ namespace PosBranch_Win
                 if (ultraExplorerBarReportNavigator == null || ultraExplorerBarReportNavigator.Groups == null)
                     return;
 
-                bool isAdmin = SessionContext.IsAdmin;
+                var reportsByGroup = _scopedNavigatorReports?.ToLookup(report => $"Grp_{report.Category}", report => report.Key);
 
                 foreach (Infragistics.Win.UltraWinExplorerBar.UltraExplorerBarGroup group in ultraExplorerBarReportNavigator.Groups)
                 {
-                    int visibleCount = 0;
+                    bool showGroup = reportsByGroup == null || reportsByGroup.Contains(group.Key);
                     foreach (Infragistics.Win.UltraWinExplorerBar.UltraExplorerBarItem item in group.Items)
                     {
                         string actionKey = ResolveReportNavigatorActionKey(item.Key);
-                        string permActionKey = actionKey;
-                        if (actionKey == "SalesReturn") permActionKey = "salesreturnreport";
-                        else if (actionKey == "PurchaseReturn") permActionKey = "purchasereturnreport";
                         string cleanText = item.Text?.Replace("•", "").Trim();
-                        bool canView = isAdmin ||
-                                       SessionContext.CanView(item.Key) ||
-                                       SessionContext.CanView(permActionKey) ||
-                                       SessionContext.CanView(cleanText);
+                        bool canView = CanViewNavigatorReport(item.Key, cleanText, actionKey);
 
-                        item.Visible = true;
+                        item.Visible = showGroup && (reportsByGroup == null || reportsByGroup[group.Key].Contains(item.Key));
                         item.Settings.Enabled = canView ? Infragistics.Win.DefaultableBoolean.True : Infragistics.Win.DefaultableBoolean.False;
-
-
-                        if (canView) visibleCount++;
                     }
 
-                    group.Visible = true;
+                    group.Visible = showGroup;
                 }
             }
             catch (Exception ex)
@@ -7006,8 +7052,13 @@ namespace PosBranch_Win
             }
         }
 
-        public void ShowReportNavigator(string targetGroupKey = null)
+        public void ShowReportNavigator(string targetGroupKey = null) =>
+            ShowReportNavigator(targetGroupKey, returnsOnly: false);
+
+        private void ShowReportNavigator(string targetGroupKey, bool returnsOnly)
         {
+            _scopedNavigatorReports = returnsOnly || targetGroupKey == CashInHandReportCategory
+                ? GetNavigatorReports(targetGroupKey, returnsOnly) : null;
             if (ultraExplorerBarSideMenu != null)
                 ultraExplorerBarSideMenu.Visible = false;
 
@@ -7026,9 +7077,10 @@ namespace PosBranch_Win
                 {
                     foreach (Infragistics.Win.UltraWinExplorerBar.UltraExplorerBarGroup group in ultraExplorerBarReportNavigator.Groups)
                     {
-                        if (group.Key.Equals(effectiveTarget, StringComparison.OrdinalIgnoreCase) ||
-                            group.Key.Equals($"Grp_{effectiveTarget}", StringComparison.OrdinalIgnoreCase) ||
-                            group.Text.Equals(effectiveTarget, StringComparison.OrdinalIgnoreCase))
+                        if (_scopedNavigatorReports != null ? group.Visible
+                            : group.Key.Equals(effectiveTarget, StringComparison.OrdinalIgnoreCase) ||
+                              group.Key.Equals($"Grp_{effectiveTarget}", StringComparison.OrdinalIgnoreCase) ||
+                              group.Text.Equals(effectiveTarget, StringComparison.OrdinalIgnoreCase))
                         {
                             group.Expanded = true;
                             foundTarget = true;
@@ -7067,6 +7119,7 @@ namespace PosBranch_Win
             _isReportNavigatorPinned = false;
             UpdateReportNavigatorPinButtonState();
             _isReportNavigatorVisible = false;
+            _scopedNavigatorReports = null;
         }
 
         private void ToggleReportNavigatorPin()
@@ -7199,7 +7252,8 @@ namespace PosBranch_Win
         private static bool CanViewNavigatorReport(string reportKey, string reportText, string actionKey)
         {
             string permissionKey = actionKey == "SalesReturn" ? "salesreturnreport"
-                : actionKey == "PurchaseReturn" ? "purchasereturnreport" : actionKey;
+                : actionKey == "PurchaseReturn" ? "purchasereturnreport"
+                : actionKey == "DatewiseCashInHandReport" ? "cashbankbook" : actionKey;
             return SessionContext.IsAdmin || SessionContext.CanView(permissionKey) ||
                 SessionContext.CanView(reportKey) || SessionContext.CanView(reportText);
         }
@@ -7209,11 +7263,18 @@ namespace PosBranch_Win
             ShowReportTiles("Item", dashboard);
         }
 
-        internal void ShowReportTiles(string category, ExecutiveKpiModel dashboard)
+        private static ReportNavigatorDefinition[] GetNavigatorReports(string category, bool returnsOnly) =>
+            ReportNavigatorDefinitions.Where(report => category == CashInHandReportCategory
+                ? report.Key == "CashBankBook" || report.Key == "DatewiseCashInHandReport"
+                : report.Category == category && (!returnsOnly || report.IsReturnReport)).ToArray();
+
+        internal void ShowReportTiles(string category, ExecutiveKpiModel dashboard, bool returnsOnly = false)
         {
             ReportNavigatorDefinition selected = null;
-            var reports = ReportNavigatorDefinitions.Where(report => report.Category == category).ToArray();
-            const int columnCount = 4;
+            var reports = GetNavigatorReports(category, returnsOnly);
+            int columnCount = Math.Min(4, reports.Length);
+            if (columnCount == 0)
+                return;
             int rowCount = (reports.Length + columnCount - 1) / columnCount;
 
             using (var titleFont = new Font("Segoe UI", 9F, FontStyle.Bold))
@@ -7221,10 +7282,10 @@ namespace PosBranch_Win
             using (var detailFont = new Font("Segoe UI", 8F))
             using (var dialog = new Form
             {
-                Text = category + " Reports",
+                Text = category + (returnsOnly ? " Return Reports" : " Reports"),
                 StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
-                ClientSize = new Size(832, 24 + rowCount * 102),
+                ClientSize = new Size(24 + columnCount * 202, 24 + rowCount * 102),
                 BackColor = Color.FromArgb(238, 246, 253),
                 MinimizeBox = false,
                 MaximizeBox = false,
@@ -7250,8 +7311,9 @@ namespace PosBranch_Win
                     var report = reports[i];
                     bool canView = CanViewNavigatorReport(report.Key, report.Text, report.ActionKey);
                     var snapshot = canView ? dashboard : null;
-                    var info = category == "Purchase"
-                        ? GetPurchaseReportTileInfo(report.Key, snapshot)
+                    var info = category == "Sales" ? GetSalesReportTileInfo(report.Key, snapshot)
+                        : category == "Purchase" ? GetPurchaseReportTileInfo(report.Key, snapshot)
+                        : category == CashInHandReportCategory ? GetCashInHandReportTileInfo(report.Key, snapshot)
                         : GetItemReportTileInfo(report.Key, snapshot);
                     var tile = new Button
                     {
@@ -7300,7 +7362,68 @@ namespace PosBranch_Win
                     return;
             }
 
-            OpenNavigatorReport(selected.Key, selected.Text);
+            if (OpenNavigatorReport(selected.Key, selected.Text) && _isReportNavigatorVisible &&
+                (category == "Sales" || returnsOnly || category == CashInHandReportCategory))
+                SelectVisibleNavigatorReport(selected);
+        }
+
+        private static (Color Accent, string Value, string Detail) GetCashInHandReportTileInfo(string key, ExecutiveKpiModel dashboard)
+        {
+            var culture = System.Globalization.CultureInfo.GetCultureInfo("en-IN");
+            return key == "CashBankBook"
+                ? (Color.FromArgb(39, 174, 96), dashboard?.CashInHand.ToString("C2", culture), "View cash ledger transactions")
+                : (Color.FromArgb(22, 160, 133), null, "Review daily cash movements and balances");
+        }
+
+        private static (Color Accent, string Value, string Detail) GetSalesReportTileInfo(string key, ExecutiveKpiModel dashboard)
+        {
+            var blue = Color.FromArgb(41, 128, 185);
+            var purple = Color.FromArgb(143, 77, 179);
+            var amber = Color.FromArgb(230, 126, 34);
+            var teal = Color.FromArgb(22, 160, 133);
+            var culture = System.Globalization.CultureInfo.GetCultureInfo("en-IN");
+            string Money(decimal value) => value.ToString("C2", culture);
+
+            switch (key)
+            {
+                case "Sales Details":
+                    return (blue, dashboard == null ? null : Money(dashboard.TotalSalesRevenue),
+                        dashboard == null ? "Sales invoices and item lines" : $"{dashboard.TotalSalesBillCount:N0} invoices billed");
+                case "SalesAuditReport":
+                    return (purple, null, "Review sales invoice activity");
+                case "ItemwiseSalesSummaryReport":
+                    return (blue, null, "Summarize quantities and sales by item");
+                case "CustomerwiseSalesSummaryReport":
+                    return (blue, null, "Compare sales by customer");
+                case "SalesmanwiseSalesSummaryReport":
+                    return (blue, null, "Compare sales by salesperson");
+                case "SalesReturnReport":
+                    return (amber, dashboard == null ? null : Money(dashboard.TotalSalesReturn),
+                        dashboard == null ? "Sales returns and item lines" : $"{dashboard.TotalSalesReturnCount:N0} sales returns");
+                case "SalesReturnAuditReport":
+                    return (purple, null, "Review sales return activity");
+                case "SalesProfit":
+                    return (teal, null, "Review profit on sales");
+                case "SalesmanIncentiveReport":
+                    return (teal, null, "Review salesperson incentives");
+                case "SalesHoldReport":
+                    return (amber, dashboard == null ? null : Money(dashboard.HoldBillsValue),
+                        dashboard == null ? "Review sales bills on hold" : $"{dashboard.HoldBillsCount:N0} bills on hold");
+                case "DSales":
+                    return (blue, null, "Review daily sales totals");
+                case "CounterReport":
+                    return (blue, null, "Review activity by counter");
+                case "DatewiseSalesReport":
+                    return (teal, null, "Compare sales by date");
+                case "DatewiseSalesReturnReport":
+                    return (amber, null, "Track sales returns by date");
+                case "DatewiseProfitReport":
+                    return (teal, null, "Compare profit by date");
+                case "DatewiseCustomerPaymentReport":
+                    return (teal, null, "Review customer payments by date");
+                default:
+                    return (blue, null, "Open sales report");
+            }
         }
 
         private static (Color Accent, string Value, string Detail) GetPurchaseReportTileInfo(string key, ExecutiveKpiModel dashboard)

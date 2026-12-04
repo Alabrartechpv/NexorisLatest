@@ -47,6 +47,9 @@ namespace PosBranch_Win.Reports.FinancialReports
         #endregion
 
         #region Constructor & Lifecycle
+        internal ExecutiveKpiModel DashboardSnapshot { get; set; }
+        internal bool OpenCashInHandOnLoad { get; set; }
+
         public FrmCashBankBook()
         {
             InitializeComponent();
@@ -58,6 +61,24 @@ namespace PosBranch_Win.Reports.FinancialReports
 
             // Setup Panels, Docking and Z-Order immediately in constructor
             InitializePanels();
+
+            var reports = new UltraButton
+            {
+                Name = "btnReports",
+                Text = "Reports",
+                Size = new Size(108, btnToggleSelection.Height),
+                Cursor = Cursors.Hand
+            };
+            StyleClassicButton(reports);
+            reports.Appearance.FontData.Bold = DefaultableBoolean.True;
+            reports.Click += (sender, e) => Application.OpenForms.OfType<Home>().FirstOrDefault()
+                ?.ShowReportTiles("Cash in Hand", DashboardSnapshot);
+            btnToggleSelection.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            ultraPanelAction.ClientArea.Controls.Add(reports);
+            var actions = new Control[] { btnGenerate, btnPreviewGrid, btnPrint, btnExportCsv, btnClearFilters };
+            void LayoutActions() => ReportGridLayoutHelper.LayoutActionBar(ultraPanelAction, reports, btnToggleSelection, 45, actions);
+            ultraPanelAction.ClientArea.SizeChanged += (sender, e) => LayoutActions();
+            LayoutActions();
 
             this.Load += FrmCashBankBook_Load;
             this.KeyPreview = true;
@@ -89,8 +110,11 @@ namespace PosBranch_Win.Reports.FinancialReports
             UpdateDateRangeForPreset("ALL");
             cmbDateQuickSelect.ValueChanged += CmbDateQuickSelect_ValueChanged;
 
-            // Auto-load if ledger exists
-            if (ultraComboLedger.Value != null && Convert.ToInt32(ultraComboLedger.Value) > 0)
+            if (OpenCashInHandOnLoad)
+            {
+                LoadCashInHand();
+            }
+            else if (ultraComboLedger.Value != null && Convert.ToInt32(ultraComboLedger.Value) > 0)
             {
                 LoadData();
             }
@@ -337,8 +361,7 @@ namespace PosBranch_Win.Reports.FinancialReports
         {
             try
             {
-                int branchId = SessionContext.BranchId > 0 ? SessionContext.BranchId : Convert.ToInt32(DataBase.BranchId);
-                DataTable allLedgers = new Repository.Accounts.LedgerRepository().GetAllLedgers(branchId);
+                DataTable allLedgers = _repository.GetBranchLedgers();
 
                 if (allLedgers != null && allLedgers.Rows.Count > 0)
                 {
@@ -614,7 +637,7 @@ namespace PosBranch_Win.Reports.FinancialReports
 
                 int ledgerId = Convert.ToInt32(ultraComboLedger.Value);
                 DateTime from = Convert.ToDateTime(dtFromDate.DateTime).Date;
-                DateTime to = Convert.ToDateTime(dtToDate.DateTime).Date.AddHours(23).AddMinutes(59).AddSeconds(59);
+                DateTime to = Convert.ToDateTime(dtToDate.DateTime).Date.Add(new TimeSpan(0, 23, 59, 59, 997));
 
                 _currentReport = _repository.GetCashBankBook(ledgerId, from, to) ?? new CashBankBookModel();
                 ApplySearchFilter();
@@ -692,6 +715,46 @@ namespace PosBranch_Win.Reports.FinancialReports
             cmbDateQuickSelect.Value = "ALL";
             UpdateDateRangeForPreset("ALL");
             LoadData();
+        }
+
+        internal void LoadCashInHand()
+        {
+            var ledger = FindCashInHandLedger();
+            ultraComboLedger.Value = ledger?.Cells[ultraComboLedger.ValueMember].Value;
+            if (ledger == null)
+                _currentReport = new CashBankBookModel();
+
+            txtSearch.Text = string.Empty;
+            cmbDateQuickSelect.Value = "ALL";
+            UpdateDateRangeForPreset("ALL");
+            if (ledger != null)
+            {
+                LoadData();
+            }
+            else
+            {
+                ApplySearchFilter();
+                lblRowCount.Text = "No Cash in Hand ledger found.";
+            }
+        }
+
+        private UltraGridRow FindCashInHandLedger()
+        {
+            UltraGridRow cashGroupLedger = null;
+            foreach (UltraGridRow row in ultraComboLedger.Rows)
+            {
+                string name = Convert.ToString(row.Cells[ultraComboLedger.DisplayMember].Value);
+                string normalizedName = string.Concat(name.Where(char.IsLetterOrDigit));
+                if (normalizedName.Equals("CashInHand", StringComparison.OrdinalIgnoreCase))
+                    return row;
+
+                if (cashGroupLedger == null && row.Cells.Exists("GroupID") &&
+                    int.TryParse(Convert.ToString(row.Cells["GroupID"].Value), out int groupId) &&
+                    groupId == (int)AccountGroup.CASH_IN_HAND)
+                    cashGroupLedger = row;
+            }
+
+            return cashGroupLedger;
         }
 
         public void RibbonClear() => ResetFilters();

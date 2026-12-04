@@ -115,6 +115,7 @@ namespace PosBranch_Win.Reports.SalesReports
         #region Constructor & Lifecycle
         public DateTime? InitialFromDate { get; set; }
         public DateTime? InitialToDate { get; set; }
+        internal ExecutiveKpiModel DashboardSnapshot { get; set; }
 
         public frmSalesReportMasterDetail()
         {
@@ -124,9 +125,22 @@ namespace PosBranch_Win.Reports.SalesReports
             InitializeComponent();
 
             var actions = new Control[] { btnViewGrid, btnPreviewGrid, btnPreviewReport, btnExportExcel, btnClearFilters };
-            ultraPanelActionBar.ClientArea.SizeChanged += (sender, e) => LayoutActions(actions);
+            var reports = new UltraButton
+            {
+                Name = "btnReports",
+                Text = "Reports",
+                Size = new Size(108, btnHideSelection.Height),
+                Cursor = Cursors.Hand
+            };
+            StyleClassicButton(reports);
+            reports.Appearance.FontData.Bold = DefaultableBoolean.True;
+            reports.Click += (sender, e) => Application.OpenForms.OfType<Home>().FirstOrDefault()?.ShowReportTiles("Sales", DashboardSnapshot);
+            ultraPanelActionBar.ClientArea.Controls.Add(reports);
+
+            btnHideSelection.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            ultraPanelActionBar.ClientArea.SizeChanged += (sender, e) => LayoutActions(actions, reports);
             ultraPanelSelection.ClientArea.SizeChanged += (sender, e) => LayoutSelection();
-            LayoutActions(actions);
+            LayoutActions(actions, reports);
             LayoutSelection();
 
             Load += FrmSalesReportMasterDetail_Load;
@@ -1361,7 +1375,7 @@ namespace PosBranch_Win.Reports.SalesReports
             ultraPanelSelection.Height = chkActiveGroupCategory.Checked ? categoryTop + 34 : 80 + offset;
         }
 
-        private void LayoutActions(Control[] actions)
+        private void LayoutActions(Control[] actions, Control reports)
         {
             const int margin = 10;
             const int gap = 8;
@@ -1381,9 +1395,11 @@ namespace PosBranch_Win.Reports.SalesReports
                 left = action.Right + gap;
             }
 
-            btnHideSelection.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-            int toggleLeft = Math.Max(margin, right - btnHideSelection.Width);
-            btnHideSelection.Location = new Point(toggleLeft, toggleLeft < left ? top + rowHeight : top);
+            int reportsLeft = Math.Max(margin, right - btnHideSelection.Width - gap - reports.Width);
+            if (reportsLeft < left)
+                top += rowHeight;
+            reports.Location = new Point(reportsLeft, top);
+            btnHideSelection.Location = new Point(reports.Right + gap, top);
             ultraPanelActionBar.Height = btnHideSelection.Bottom + gap + 1;
         }
 

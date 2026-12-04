@@ -107,10 +107,30 @@ namespace PosBranch_Win.Reports.PurchaseReports
         #endregion
 
         #region Constructor
+        internal ExecutiveKpiModel DashboardSnapshot { get; set; }
+
         public PurchaseReturnReport()
         {
             InitializeComponent();
             InitializeForm();
+
+            var reports = new Infragistics.Win.Misc.UltraButton
+            {
+                Name = "btnReports",
+                Text = "Reports",
+                Size = new Size(108, btnToggleSelection.Height),
+                Cursor = Cursors.Hand
+            };
+            StyleClassicButton(reports);
+            reports.Appearance.FontData.Bold = DefaultableBoolean.True;
+            reports.Click += (sender, e) => Application.OpenForms.OfType<Home>().FirstOrDefault()
+                ?.ShowReportTiles("Purchase", DashboardSnapshot, returnsOnly: true);
+            btnToggleSelection.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            ultraPanelAction.ClientArea.Controls.Add(reports);
+            var actions = new Control[] { btnSearch, btnRefresh, btnPrint, btnExport, btnClearFilters };
+            void LayoutActions() => ReportGridLayoutHelper.LayoutActionBar(ultraPanelAction, reports, btnToggleSelection, 45, actions);
+            ultraPanelAction.ClientArea.SizeChanged += (sender, e) => LayoutActions();
+            LayoutActions();
         }
         #endregion
 
