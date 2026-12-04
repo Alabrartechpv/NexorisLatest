@@ -947,7 +947,16 @@ namespace PosBranch_Win.Dashboard
                         title = "Low Stock Alert Report";
                         break;
                     case "CashBankBook":
-                        formToOpen = new Reports.FinancialReports.FrmCashBankBook();
+                        if (_openFormInTab != null && Application.OpenForms.OfType<Home>().FirstOrDefault() is Home cashHome)
+                        {
+                            cashHome.OpenDashboardCashInHand(_model);
+                            return;
+                        }
+                        formToOpen = new Reports.FinancialReports.FrmCashBankBook
+                        {
+                            DashboardSnapshot = _model,
+                            OpenCashInHandOnLoad = true
+                        };
                         title = "Cash & Bank Book";
                         break;
                     case "CashInOutReport":
@@ -990,10 +999,10 @@ namespace PosBranch_Win.Dashboard
                         DateTime salesTo = _model != null && _model.ToDate > DateTime.MinValue ? _model.ToDate : DateTime.Today;
                         if (_openFormInTab != null && Application.OpenForms.OfType<Home>().FirstOrDefault() is Home salesHome)
                         {
-                            salesHome.OpenDashboardSalesDetails(salesFrom, salesTo);
+                            salesHome.OpenDashboardSalesDetails(salesFrom, salesTo, _model);
                             return;
                         }
-                        formToOpen = new Reports.SalesReports.frmSalesReportMasterDetail(salesFrom, salesTo);
+                        formToOpen = new Reports.SalesReports.frmSalesReportMasterDetail(salesFrom, salesTo) { DashboardSnapshot = _model };
                         title = "Sales Details Report";
                         break;
                     case "SalesAnalytics":
@@ -1001,7 +1010,12 @@ namespace PosBranch_Win.Dashboard
                         title = "Sales Analytics";
                         break;
                     case "DatewiseSalesReturnReport":
-                        formToOpen = new Reports.SalesReports.frmdatewisesalesreturnreport();
+                        if (_openFormInTab != null && Application.OpenForms.OfType<Home>().FirstOrDefault() is Home salesReturnHome)
+                        {
+                            salesReturnHome.OpenDashboardSalesReturn(_model);
+                            return;
+                        }
+                        formToOpen = new Reports.SalesReports.frmdatewisesalesreturnreport { DashboardSnapshot = _model };
                         title = "Date-wise Sales Return Report";
                         break;
                     case "SalesReturnReport":
@@ -1048,7 +1062,12 @@ namespace PosBranch_Win.Dashboard
                         break;
                     case "PurchaseReturnReport":
                     case "PurchaseReturn":
-                        formToOpen = new Reports.PurchaseReports.PurchaseReturnReport();
+                        if (_openFormInTab != null && Application.OpenForms.OfType<Home>().FirstOrDefault() is Home purchaseReturnHome)
+                        {
+                            purchaseReturnHome.OpenDashboardPurchaseReturn(_model);
+                            return;
+                        }
+                        formToOpen = new Reports.PurchaseReports.PurchaseReturnReport { DashboardSnapshot = _model };
                         title = "Purchase Return Report";
                         break;
                     case "GovtGSTReturnReport":

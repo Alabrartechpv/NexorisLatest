@@ -387,7 +387,7 @@ namespace Repository.TransactionRepository
                 {
                     double currentCashBalance = GetAvailableCashBalance(targetBranchId, trans);
                     if (currentCashBalance - ObjPurchaseMaster.GrandTotal < 0)
-                    {
+                    {                        
                         throw new InvalidOperationException($"Insufficient CASH-IN-HAND balance. Current Cash Balance: {currentCashBalance:N2}, Purchase Amount: {ObjPurchaseMaster.GrandTotal:N2}. Transaction cannot cause a negative cash balance.");
                     }
                 }

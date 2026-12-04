@@ -16,6 +16,37 @@ namespace PosBranch_Win.Reports
     /// </summary>
     public static class ReportGridLayoutHelper
     {
+        internal static void LayoutActionBar(Infragistics.Win.Misc.UltraPanel panel, Control reports,
+            Control toggleSelection, int minimumHeight, params Control[] actions)
+        {
+            const int margin = 10;
+            const int gap = 8;
+            int right = panel.ClientArea.ClientSize.Width - margin;
+            int left = margin;
+            int top = gap;
+            int rowHeight = actions.Max(action => action.Height) + gap;
+
+            foreach (Control action in actions)
+            {
+                if (left > margin && left + action.Width > right)
+                {
+                    left = margin;
+                    top += rowHeight;
+                }
+
+                action.Location = new Point(left, top);
+                left = action.Right + gap;
+            }
+
+            int reportsLeft = Math.Max(margin, right - toggleSelection.Width - gap - reports.Width);
+            if (reportsLeft < left)
+                top += rowHeight;
+
+            reports.Location = new Point(reportsLeft, top);
+            toggleSelection.Location = new Point(reports.Right + gap, top);
+            panel.Height = Math.Max(minimumHeight, toggleSelection.Bottom + gap + 1);
+        }
+
         private static string GetLayoutStateFilePath(string reportKey)
         {
             string fileName = $"{reportKey}_LayoutState.txt";

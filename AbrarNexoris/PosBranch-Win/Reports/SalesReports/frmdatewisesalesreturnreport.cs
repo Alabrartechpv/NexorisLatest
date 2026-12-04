@@ -127,9 +127,30 @@ namespace PosBranch_Win.Reports.SalesReports
         #endregion
 
         #region Constructors
+        internal ExecutiveKpiModel DashboardSnapshot { get; set; }
+
         public frmdatewisesalesreturnreport()
         {
             InitializeComponent();
+
+            var reports = new UltraButton
+            {
+                Name = "btnReports",
+                Text = "Reports",
+                Size = new Size(108, btnToggleSelection.Height),
+                Cursor = Cursors.Hand
+            };
+            StyleClassicButton(reports);
+            reports.Appearance.FontData.Bold = DefaultableBoolean.True;
+            reports.Click += (sender, e) => Application.OpenForms.OfType<Home>().FirstOrDefault()
+                ?.ShowReportTiles("Sales", DashboardSnapshot, returnsOnly: true);
+            btnToggleSelection.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            ultraPanelAction.ClientArea.Controls.Add(reports);
+            var actions = new Control[] { btnViewGrid, btnPreviewGrid, btnPreviewReport, btnExportGrid,
+                btnClearFilters, btnColumnChooser, btnToggleValueMode, btnExpandAll, btnCollapseAll };
+            void LayoutActions() => ReportGridLayoutHelper.LayoutActionBar(ultraPanelAction, reports, btnToggleSelection, 47, actions);
+            ultraPanelAction.ClientArea.SizeChanged += (sender, e) => LayoutActions();
+            LayoutActions();
 
             _repository = new DatewiseSalesReturnReportRepository();
             _reportRows = new List<DatewiseSalesReturnReportRow>();
@@ -278,7 +299,6 @@ namespace PosBranch_Win.Reports.SalesReports
                 ultraPanelAction.Appearance.BackColor = ActionPanelBackColor;
                 ultraPanelAction.Appearance.BorderColor = BorderBlue;
                 ultraPanelAction.BorderStyle = UIElementBorderStyle.Solid;
-                ultraPanelAction.Height = 47;
             }
 
             if (ultraPanelMaster != null)
