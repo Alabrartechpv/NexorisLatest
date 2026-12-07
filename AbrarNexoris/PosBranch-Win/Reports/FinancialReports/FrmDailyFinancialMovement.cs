@@ -36,6 +36,10 @@ namespace PosBranch_Win.Reports.FinancialReports
         private DailyFinancialMovementReport _currentReport;
         private bool _isPopulatingCombo = false;
         private bool _isDaywiseView = false;
+        private Panel _pnlDayBreakdown;
+        private Label _lblDayBreakdownHeader;
+        private UltraGrid _gridDayBreakdown;
+        private DateTime? _selectedBreakdownDate;
 
         public FrmDailyFinancialMovement()
         {
@@ -47,6 +51,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             SetupGridTheme(ultraGridLiabilities);
             SetupGridTheme(ultraGridAssets);
             SetupGridTheme(ultraGridDaywise);
+            InitializeDayBreakdownPanel();
 
             this.Load += FrmDailyFinancialMovement_Load;
             this.KeyPreview = true;
@@ -68,6 +73,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             ultraGridAssets.DoubleClickRow += UltraGrid_DoubleClickRow;
             ultraGridDaywise.DoubleClickRow += UltraGridDaywise_DoubleClickRow;
             ultraGridDaywise.InitializeRow += UltraGridDaywise_InitializeRow;
+            ultraGridDaywise.ClickCell += UltraGridDaywise_ClickCell;
         }
 
         private void SetupGridTheme(UltraGrid grid)
@@ -337,6 +343,10 @@ namespace PosBranch_Win.Reports.FinancialReports
 
             if (_isDaywiseView)
             {
+                if (_pnlDayBreakdown != null)
+                {
+                    _pnlDayBreakdown.Visible = false;
+                }
                 ultraGridDaywise.Visible = true;
                 ultraGridDaywise.BringToFront();
                 splitContainerMain.Visible = false;
@@ -347,6 +357,10 @@ namespace PosBranch_Win.Reports.FinancialReports
             }
             else
             {
+                if (_pnlDayBreakdown != null)
+                {
+                    _pnlDayBreakdown.Visible = false;
+                }
                 ultraGridDaywise.Visible = false;
                 splitContainerMain.Visible = true;
                 splitContainerMain.BringToFront();
@@ -420,6 +434,8 @@ namespace PosBranch_Win.Reports.FinancialReports
                 FormatDaywiseCol(b, "NetStorePosition", "Net Store Worth", 125, isBold: true);
                 FormatDaywiseCol(b, "DailyNetChange", "Day Net Gain", 110, isBold: true, format: "+#,##0.00;-#,##0.00;0.00");
             }
+
+            ClearDayBreakdown();
         }
 
         private void FormatDaywiseCol(UltraGridBand band, string colKey, string caption, int width, bool isBold = false, Color? foreColor = null, bool isDate = false, string format = "#,##0.00")
@@ -773,6 +789,273 @@ namespace PosBranch_Win.Reports.FinancialReports
             {
                 MessageBox.Show("Error displaying print preview:\n" + ex.Message, "Print Preview", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        private void InitializeDayBreakdownPanel()
+        {
+            _pnlDayBreakdown = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 198,
+                BackColor = FormBackColor,
+                Visible = false,
+                Padding = new Padding(0, 4, 0, 0)
+            };
+
+            Panel headerPanel = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 28,
+                BackColor = GridHeaderBlueDark
+            };
+
+            _lblDayBreakdownHeader = new Label
+            {
+                Dock = DockStyle.Fill,
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleLeft,
+                Text = "  Selected Day Asset & Liability Breakdown"
+            };
+
+            Button btnViewTransactions = new Button
+            {
+                Dock = DockStyle.Right,
+                Width = 175,
+                Text = "View Component Transactions",
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(232, 241, 252),
+                ForeColor = ButtonTextBlue,
+                Font = new Font("Segoe UI", 8.25F, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnViewTransactions.FlatAppearance.BorderColor = BorderBlue;
+            btnViewTransactions.Click += (s, e) => OpenSelectedBreakdownDrilldown();
+
+            Label lblHint = new Label
+            {
+                Dock = DockStyle.Right,
+                Width = 260,
+                ForeColor = Color.FromArgb(225, 240, 255),
+                Font = new Font("Segoe UI", 8F, FontStyle.Italic),
+                TextAlign = ContentAlignment.MiddleRight,
+                Padding = new Padding(0, 0, 10, 0),
+                Text = "Double-click any row for voucher details"
+            };
+
+            Button btnCloseBreakdown = new Button
+            {
+                Dock = DockStyle.Right,
+                Width = 30,
+                Text = "✕",
+                FlatStyle = FlatStyle.Flat,
+                BackColor = GridHeaderBlueDark,
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnCloseBreakdown.FlatAppearance.BorderSize = 0;
+            btnCloseBreakdown.Click += (s, e) => ClearDayBreakdown();
+
+            headerPanel.Controls.Add(_lblDayBreakdownHeader);
+            headerPanel.Controls.Add(lblHint);
+            headerPanel.Controls.Add(btnViewTransactions);
+            headerPanel.Controls.Add(btnCloseBreakdown);
+
+            _gridDayBreakdown = new UltraGrid
+            {
+                Dock = DockStyle.Fill
+            };
+            SetupGridTheme(_gridDayBreakdown);
+            _gridDayBreakdown.DisplayLayout.Override.MinRowHeight = 22;
+            _gridDayBreakdown.DisplayLayout.Override.DefaultRowHeight = 22;
+            _gridDayBreakdown.InitializeRow += GridDayBreakdown_InitializeRow;
+            _gridDayBreakdown.DoubleClickRow += GridDayBreakdown_DoubleClickRow;
+
+            _pnlDayBreakdown.Controls.Add(_gridDayBreakdown);
+            _pnlDayBreakdown.Controls.Add(headerPanel);
+
+            ultraPanelMaster.ClientArea.Controls.Add(_pnlDayBreakdown);
+            _pnlDayBreakdown.BringToFront();
+            if (_isDaywiseView)
+                ultraGridDaywise.BringToFront();
+        }
+
+        private void UltraGridDaywise_ClickCell(object sender, ClickCellEventArgs e)
+        {
+            if (e?.Cell == null || e.Cell.Row == null || !e.Cell.Row.IsDataRow)
+                return;
+
+            if (!e.Cell.Row.Cells.Exists("TxDate") || e.Cell.Row.Cells["TxDate"].Value == null)
+                return;
+
+            if (!DateTime.TryParse(e.Cell.Row.Cells["TxDate"].Value.ToString(), out DateTime txDate))
+                return;
+
+            string colKey = e.Cell.Column?.Key ?? string.Empty;
+            string filterMode = "All";
+            if (colKey == "AssetOpening" || colKey == "AssetAdditions" || colKey == "AssetReductions" ||
+                colKey == "TotalAssets" || colKey == "DailyAssetChange" || colKey == "DailyAssetChangePct")
+            {
+                filterMode = "Asset";
+            }
+            else if (colKey == "LiabOpening" || colKey == "TotalLiabilities" || colKey == "DailyLiabChange")
+            {
+                filterMode = "Liability";
+            }
+
+            ShowDayBreakdown(txDate, filterMode);
+        }
+
+        private void ClearDayBreakdown()
+        {
+            _selectedBreakdownDate = null;
+            if (_pnlDayBreakdown != null)
+                _pnlDayBreakdown.Visible = false;
+            if (_gridDayBreakdown != null)
+                _gridDayBreakdown.DataSource = null;
+        }
+
+        private void ShowDayBreakdown(DateTime targetDate, string filterMode)
+        {
+            if (_pnlDayBreakdown == null || _gridDayBreakdown == null || _currentReport?.DayRows == null)
+                return;
+
+            var day = _currentReport.DayRows.FirstOrDefault(r => r.TxDate.Date == targetDate.Date);
+            if (day == null)
+            {
+                ClearDayBreakdown();
+                return;
+            }
+
+            _selectedBreakdownDate = day.TxDate;
+            string scopeLabel = filterMode == "Asset" ? "Asset Breakdown"
+                              : filterMode == "Liability" ? "Liability Breakdown"
+                              : "Asset & Liability Breakdown";
+            _lblDayBreakdownHeader.Text =
+                $"  {day.TxDate:dd-MM-yyyy} ({day.DayName}) — {scopeLabel}   |   Asset Close: ₹ {day.TotalAssets:N2}   |   Liab Close: ₹ {day.TotalLiabilities:N2}";
+
+            DataTable dt = new DataTable();
+            dt.Columns.Add("CategoryCode", typeof(string));
+            dt.Columns.Add("Side", typeof(string));
+            dt.Columns.Add("Particulars", typeof(string));
+            dt.Columns.Add("OpeningBal", typeof(decimal));
+            dt.Columns.Add("Inflow", typeof(decimal));
+            dt.Columns.Add("Outflow", typeof(decimal));
+            dt.Columns.Add("ClosingBal", typeof(decimal));
+            dt.Columns.Add("NetChange", typeof(decimal));
+
+            if (filterMode == "Asset" || filterMode == "All")
+            {
+                dt.Rows.Add("CASH", "Asset", "Cash in Hand (Counter Drawers & Safe)", day.CashOpening, day.CashInflow, day.CashOutflow, day.CashClosing, day.CashClosing - day.CashOpening);
+                dt.Rows.Add("BANK", "Asset", "Bank Accounts & UPI / Card Machines", day.BankOpening, day.BankInflow, day.BankOutflow, day.BankClosing, day.BankClosing - day.BankOpening);
+                dt.Rows.Add("STOCK", "Asset", "Stock on Hand (Shelf & Godown Valuation)", day.StockOpening, day.StockInflow, day.StockOutflow, day.StockClosing, day.StockClosing - day.StockOpening);
+                dt.Rows.Add("DEBTORS", "Asset", "Sundry Debtors (Customer Udhaar Book)", day.DebtorsOpening, day.DebtorsCreditSales, day.DebtorsCollected, day.DebtorsClosing, day.DebtorsClosing - day.DebtorsOpening);
+
+                decimal otherAssetOpn = day.AssetOpening - (day.CashOpening + day.BankOpening + day.StockOpening + day.DebtorsOpening);
+                decimal otherAssetIn = day.AssetAdditions - (day.CashInflow + day.BankInflow + day.StockInflow + day.DebtorsCreditSales);
+                decimal otherAssetOut = day.AssetReductions - (day.CashOutflow + day.BankOutflow + day.StockOutflow + day.DebtorsCollected);
+                decimal otherAssetClose = day.TotalAssets - (day.CashClosing + day.BankClosing + day.StockClosing + day.DebtorsClosing);
+
+                if (otherAssetOpn != 0m || otherAssetIn != 0m || otherAssetOut != 0m || otherAssetClose != 0m)
+                {
+                    dt.Rows.Add("ASSETS", "Asset", "Other Assets (Fixed Assets / Deposits / Advances)", otherAssetOpn, otherAssetIn, otherAssetOut, otherAssetClose, otherAssetClose - otherAssetOpn);
+                }
+            }
+
+            if (filterMode == "Liability" || filterMode == "All")
+            {
+                dt.Rows.Add("CREDITORS", "Liability", "Sundry Creditors (Supplier / Vendor Udhaar)", day.CreditorsOpening, day.CreditorsPurchases, day.CreditorsPaid, day.CreditorsClosing, day.CreditorsClosing - day.CreditorsOpening);
+
+                decimal loansIn = day.LiabAdditions - day.CreditorsPurchases;
+                decimal loansOut = day.LiabReductions - day.CreditorsPaid;
+                if (loansIn < 0m) loansIn = 0m;
+                if (loansOut < 0m) loansOut = 0m;
+                if (loansIn == 0m && loansOut == 0m && day.LoansClosing != day.LoansOpening)
+                {
+                    loansIn = day.LoansClosing > day.LoansOpening ? day.LoansClosing - day.LoansOpening : 0m;
+                    loansOut = day.LoansOpening > day.LoansClosing ? day.LoansOpening - day.LoansClosing : 0m;
+                }
+                dt.Rows.Add("LOANS", "Liability", "Bank Overdraft, Loans & Other Liabilities", day.LoansOpening, loansIn, loansOut, day.LoansClosing, day.LoansClosing - day.LoansOpening);
+            }
+
+            _gridDayBreakdown.DataSource = dt;
+            if (_gridDayBreakdown.DisplayLayout.Bands.Count > 0)
+            {
+                var b = _gridDayBreakdown.DisplayLayout.Bands[0];
+                b.ColHeadersVisible = true;
+
+                if (b.Columns.Exists("CategoryCode"))
+                    b.Columns["CategoryCode"].Hidden = true;
+
+                FormatDaywiseCol(b, "Side", "Type", 75, isBold: true);
+                if (b.Columns.Exists("Side"))
+                    b.Columns["Side"].CellAppearance.TextHAlign = HAlign.Center;
+
+                FormatDaywiseCol(b, "Particulars", "Asset / Liability Component", 290, isBold: true);
+                FormatDaywiseCol(b, "OpeningBal", "Opening (12 AM)", 125);
+                FormatDaywiseCol(b, "Inflow", "In (+)", 115);
+                FormatDaywiseCol(b, "Outflow", "Out (-)", 115);
+                FormatDaywiseCol(b, "ClosingBal", "Closing (12 AM)", 130, isBold: true);
+                FormatDaywiseCol(b, "NetChange", "Day Net Change", 125, isBold: true, format: "+#,##0.00;-#,##0.00;0.00");
+            }
+
+            _pnlDayBreakdown.Height = Math.Min(235, 62 + (dt.Rows.Count * 24));
+            _pnlDayBreakdown.Visible = true;
+            ultraGridDaywise.BringToFront();
+        }
+
+        private void GridDayBreakdown_InitializeRow(object sender, InitializeRowEventArgs e)
+        {
+            if (e.Row == null || !e.Row.IsDataRow)
+                return;
+
+            string side = Convert.ToString(e.Row.Cells["Side"].Value);
+            bool isAsset = string.Equals(side, "Asset", StringComparison.OrdinalIgnoreCase);
+
+            if (e.Row.Cells.Exists("Side"))
+                e.Row.Cells["Side"].Appearance.ForeColor = isAsset ? DebitGreen : CreditRed;
+
+            if (e.Row.Cells.Exists("ClosingBal"))
+                e.Row.Cells["ClosingBal"].Appearance.ForeColor = isAsset ? DebitGreen : CreditRed;
+
+            if (e.Row.Cells.Exists("NetChange"))
+            {
+                decimal net = Convert.ToDecimal(e.Row.Cells["NetChange"].Value ?? 0);
+                e.Row.Cells["NetChange"].Appearance.ForeColor = net >= 0 ? DebitGreen : CreditRed;
+            }
+        }
+
+        private void GridDayBreakdown_DoubleClickRow(object sender, DoubleClickRowEventArgs e)
+        {
+            if (e.Row == null || !e.Row.IsDataRow)
+                return;
+
+            OpenBreakdownRowDrilldown(e.Row);
+        }
+
+        private void OpenSelectedBreakdownDrilldown()
+        {
+            var row = _gridDayBreakdown?.ActiveRow;
+            if (row == null || !row.IsDataRow)
+            {
+                MessageBox.Show("Please select an Asset or Liability component row in the breakdown table.", "Component Breakdown", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            OpenBreakdownRowDrilldown(row);
+        }
+
+        private void OpenBreakdownRowDrilldown(UltraGridRow row)
+        {
+            if (!_selectedBreakdownDate.HasValue || row == null)
+                return;
+
+            string categoryCode = Convert.ToString(row.Cells["CategoryCode"].Value);
+            string title = Convert.ToString(row.Cells["Particulars"].Value);
+            DateTime date = _selectedBreakdownDate.Value.Date;
+
+            ShowCategoryDrilldown(categoryCode, title, date, date);
         }
     }
 }

@@ -90,7 +90,8 @@ namespace PosBranch_Win
             new ReportNavigatorDefinition("Sales", "Sales Hold Report", "SalesHoldReport"),
             new ReportNavigatorDefinition("Sales", "Daily Sales", "DSales"),
             new ReportNavigatorDefinition("Sales", "Counter Report", "CounterReport"),
-            new ReportNavigatorDefinition("Sales", "Date-wise Sales Report", "DatewiseSalesReport"),
+            new ReportNavigatorDefinition("Sales", "Date-wise Sales Report", "DatewiseSalesReport"),
+
             new ReportNavigatorDefinition("Sales", "Date-wise Sales Return Report", "DatewiseSalesReturnReport", isReturnReport: true),
             new ReportNavigatorDefinition("Sales", "Date-wise Profit Report", "DatewiseProfitReport"),
             new ReportNavigatorDefinition("Sales", "Date-wise Customer Payment Report", "DatewiseCustomerPaymentReport"),
@@ -127,7 +128,8 @@ namespace PosBranch_Win
             new ReportNavigatorDefinition("Analysis", "Bank Statement", "BankStatementReport"),
             new ReportNavigatorDefinition("Date-wise", "Date-wise Purchase Report", "DatewisePurchaseReport"),
             new ReportNavigatorDefinition("Date-wise", "Date-wise Purchase Return Report", "DatewisePurchaseReturnReport"),
-            new ReportNavigatorDefinition("Date-wise", "Date-wise Sales Report", "DatewiseSalesReport"),
+            new ReportNavigatorDefinition("Date-wise", "Date-wise Sales Report", "DatewiseSalesReport"),
+
             new ReportNavigatorDefinition("Date-wise", "Date-wise Sales Return Report", "DatewiseSalesReturnReport"),
             new ReportNavigatorDefinition("Date-wise", "Date-wise Stock Adjustment Report", "DatewiseStockAdjustmentReport"),
             new ReportNavigatorDefinition("Date-wise", "Date-wise Profit Report", "DatewiseProfitReport"),
@@ -1251,7 +1253,7 @@ namespace PosBranch_Win
                 return;
 
             openedReport.DashboardSnapshot = dashboard;
-            ShowPinnedDashboardNavigator("Purchase", reportKey);
+
         }
 
         internal void OpenDashboardStockValuation(ExecutiveKpiModel dashboard)
@@ -1265,7 +1267,7 @@ namespace PosBranch_Win
                 return;
 
             openedReport.DashboardSnapshot = dashboard;
-            ShowPinnedDashboardNavigator("Item", reportKey);
+
         }
 
         internal void OpenDashboardSalesDetails(DateTime fromDate, DateTime toDate, ExecutiveKpiModel dashboard)
@@ -1275,7 +1277,7 @@ namespace PosBranch_Win
             if (OpenOrActivateFormTab(report, reportKey, reportKey) is Reports.SalesReports.frmSalesReportMasterDetail openedReport)
             {
                 openedReport.DashboardSnapshot = dashboard;
-                ShowPinnedDashboardNavigator("Sales", reportKey);
+
             }
         }
 
@@ -1286,7 +1288,7 @@ namespace PosBranch_Win
             if (OpenOrActivateFormTab(report, "Date-wise Sales Return Report", reportKey) is Reports.SalesReports.frmdatewisesalesreturnreport openedReport)
             {
                 openedReport.DashboardSnapshot = dashboard;
-                ShowPinnedDashboardNavigator("Sales", reportKey, returnsOnly: true);
+
             }
         }
 
@@ -1296,7 +1298,7 @@ namespace PosBranch_Win
             if (OpenOrActivateFormTab(report, "Purchase Return Report", "PurchaseReturn") is Reports.PurchaseReports.PurchaseReturnReport openedReport)
             {
                 openedReport.DashboardSnapshot = dashboard;
-                ShowPinnedDashboardNavigator("Purchase", "PurchaseReturnReport", returnsOnly: true);
+
             }
         }
 
@@ -1314,7 +1316,7 @@ namespace PosBranch_Win
                 if (!ReferenceEquals(report, openedReport))
                     openedReport.LoadCashInHand();
 
-                ShowPinnedDashboardNavigator(CashInHandReportCategory, reportKey);
+
             }
         }
 
@@ -4750,64 +4752,7 @@ namespace PosBranch_Win
             // Report Navigator Toggle
             if (toolKey == "Report")
             {
-                string targetCategory = null;
-                if (ultraToolbarsManager1.Ribbon.SelectedTab != null)
-                {
-                    string tabKey = ultraToolbarsManager1.Ribbon.SelectedTab.Key ?? "";
-                    string tabCaption = ultraToolbarsManager1.Ribbon.SelectedTab.Caption ?? "";
-
-                    if (tabKey == "ribbonCustomer" || tabCaption.Equals("Customer", StringComparison.OrdinalIgnoreCase))
-                    {
-                        targetCategory = "Customer";
-                    }
-                    else if (tabKey == "ribbon4" || tabCaption.Equals("Vendor", StringComparison.OrdinalIgnoreCase))
-                    {
-                        targetCategory = "Vendor";
-                    }
-                    else if (tabKey == "ribbon1" || tabCaption.Equals("Item", StringComparison.OrdinalIgnoreCase))
-                    {
-                        targetCategory = "Item";
-                    }
-                    else if (tabCaption.Equals("Sales", StringComparison.OrdinalIgnoreCase))
-                    {
-                        targetCategory = "Sales";
-                    }
-                    else if (tabCaption.Equals("Purchase", StringComparison.OrdinalIgnoreCase))
-                    {
-                        targetCategory = "Purchase";
-                    }
-                    else if (tabKey == "ribbon3" || tabCaption.Equals("Accounts", StringComparison.OrdinalIgnoreCase))
-                    {
-                        targetCategory = "Analysis";
-                    }
-                    else if (tabCaption.IndexOf("GST", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        targetCategory = "GST Reports";
-                    }
-                    else if (tabCaption.Equals("Manual Balance", StringComparison.OrdinalIgnoreCase))
-                    {
-                        targetCategory = "Others";
-                    }
-                }
-
-                if (_isReportNavigatorVisible)
-                {
-                    if (!string.IsNullOrEmpty(targetCategory) && ultraExplorerBarReportNavigator != null)
-                    {
-                        var targetGrp = ultraExplorerBarReportNavigator.Groups[$"Grp_{targetCategory}"];
-                        if (targetGrp != null && !targetGrp.Expanded)
-                        {
-                            ShowReportNavigator(targetCategory);
-                            return;
-                        }
-                    }
-
-                    HideReportNavigator();
-                }
-                else
-                {
-                    ShowReportNavigator(targetCategory);
-                }
+                ToggleReportNavigatorForActiveContext(useRibbonFallback: true);
             }
 
             #endregion
@@ -5211,10 +5156,7 @@ namespace PosBranch_Win
             }
             else if (e.KeyCode == Keys.F2)
             {
-                if (_isReportNavigatorVisible)
-                    HideReportNavigator();
-                else
-                    ShowReportNavigator();
+                ToggleReportNavigatorForActiveContext(useRibbonFallback: false);
                 e.Handled = true;
             }
             else if (e.KeyCode == Keys.F12)
@@ -7050,6 +6992,194 @@ namespace PosBranch_Win
             {
                 System.Diagnostics.Debug.WriteLine($"Failed to open report category: {ex.Message}");
             }
+        }
+
+        private void ToggleReportNavigatorForActiveContext(bool useRibbonFallback)
+        {
+            string targetCategory = ResolveActiveFormReportCategory();
+            if (string.IsNullOrEmpty(targetCategory) && useRibbonFallback)
+            {
+                targetCategory = ResolveRibbonTabReportCategory();
+            }
+
+            if (_isReportNavigatorVisible)
+            {
+                if (!string.IsNullOrEmpty(targetCategory) && ultraExplorerBarReportNavigator != null)
+                {
+                    if (targetCategory == CashInHandReportCategory)
+                    {
+                        if (_scopedNavigatorReports == null)
+                        {
+                            ShowReportNavigator(targetCategory);
+                            return;
+                        }
+
+                        HideReportNavigator();
+                        return;
+                    }
+
+                    string groupKey = $"Grp_{targetCategory}";
+                    if (ultraExplorerBarReportNavigator.Groups.Exists(groupKey))
+                    {
+                        var targetGrp = ultraExplorerBarReportNavigator.Groups[groupKey];
+                        if (!targetGrp.Expanded)
+                        {
+                            ShowReportNavigator(targetCategory);
+                            return;
+                        }
+                    }
+                }
+
+                HideReportNavigator();
+            }
+            else
+            {
+                ShowReportNavigator(targetCategory);
+            }
+        }
+
+        private string ResolveRibbonTabReportCategory()
+        {
+            if (ultraToolbarsManager1?.Ribbon?.SelectedTab == null)
+                return null;
+
+            string tabKey = ultraToolbarsManager1.Ribbon.SelectedTab.Key ?? "";
+            string tabCaption = ultraToolbarsManager1.Ribbon.SelectedTab.Caption ?? "";
+
+            if (tabKey == "ribbonCustomer" || tabCaption.Equals("Customer", StringComparison.OrdinalIgnoreCase))
+                return "Customer";
+            if (tabKey == "ribbon4" || tabCaption.Equals("Vendor", StringComparison.OrdinalIgnoreCase))
+                return "Vendor";
+            if (tabKey == "ribbon1" || tabCaption.Equals("Item", StringComparison.OrdinalIgnoreCase))
+                return "Item";
+            if (tabCaption.Equals("Sales", StringComparison.OrdinalIgnoreCase))
+                return "Sales";
+            if (tabCaption.Equals("Purchase", StringComparison.OrdinalIgnoreCase))
+                return "Purchase";
+            if (tabKey == "ribbon3" || tabCaption.Equals("Accounts", StringComparison.OrdinalIgnoreCase))
+                return "Analysis";
+            if (tabCaption.IndexOf("GST", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "GST Reports";
+            if (tabCaption.Equals("Manual Balance", StringComparison.OrdinalIgnoreCase))
+                return "Others";
+
+            return null;
+        }
+
+        private string ResolveActiveFormReportCategory()
+        {
+            var activeTab = tabControlMain?.SelectedTab;
+            if (activeTab == null)
+                return null;
+
+            string tabKey = activeTab.Key ?? string.Empty;
+            string tabText = activeTab.Text ?? string.Empty;
+            if (tabKey.Equals("Home", StringComparison.OrdinalIgnoreCase) ||
+                tabText.Equals("Home", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            Form activeForm = activeTab.TabPage?.Controls.OfType<Form>().FirstOrDefault();
+            if (activeForm is Dashboard.FrmExecutiveKpiDashboard)
+                return null;
+
+            if ((activeForm is Reports.FinancialReports.FrmCashBankBook cashBank && cashBank.OpenCashInHandOnLoad) ||
+                activeForm is Reports.FinancialReports.FrmCashInOutReport ||
+                activeForm is Reports.FinancialReports.datewisecashinhandreport)
+            {
+                return CashInHandReportCategory;
+            }
+
+            string tagKey = activeTab.Tag as string;
+            if (!string.IsNullOrWhiteSpace(tagKey))
+            {
+                var byTag = ReportNavigatorDefinitions.FirstOrDefault(r =>
+                    string.Equals(r.Key, tagKey, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(r.ActionKey, tagKey, StringComparison.OrdinalIgnoreCase));
+                if (byTag != null)
+                    return byTag.Category;
+            }
+
+            if (!string.IsNullOrWhiteSpace(tabText))
+            {
+                var byText = ReportNavigatorDefinitions.FirstOrDefault(r =>
+                    string.Equals(r.Text, tabText, StringComparison.OrdinalIgnoreCase));
+                if (byText != null)
+                    return byText.Category;
+            }
+
+            if (activeForm != null)
+            {
+                string formTypeName = activeForm.GetType().Name;
+                string formNamespace = activeForm.GetType().Namespace ?? string.Empty;
+
+                if (formNamespace.IndexOf("InventoryReport", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    formTypeName.IndexOf("Stock", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    formTypeName.IndexOf("Item", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return "Item";
+                }
+
+                if (formNamespace.IndexOf("SalesReports", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    formTypeName.IndexOf("Sales", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    formTypeName.IndexOf("Counter", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return "Sales";
+                }
+
+                if (formNamespace.IndexOf("PurchaseReports", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    formTypeName.IndexOf("Purchase", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return "Purchase";
+                }
+
+                if (formTypeName.IndexOf("Customer", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "Customer";
+
+                if (formTypeName.IndexOf("Vendor", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    formTypeName.IndexOf("Supplier", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return "Vendor";
+                }
+
+                if (formTypeName.IndexOf("GST", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "GST Reports";
+
+                if (formTypeName.IndexOf("ManualPartyBalance", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    formTypeName.IndexOf("CombinedPartyBalance", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return "Others";
+                }
+
+                if (formTypeName.IndexOf("DeletionAudit", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    formTypeName.IndexOf("ActivityReport", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return "Audit";
+                }
+
+                if (formNamespace.IndexOf("FinancialReports", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    formNamespace.IndexOf("Accounts", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return "Analysis";
+                }
+            }
+
+            if (tabText.IndexOf("GST", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "GST Reports";
+            if (tabText.IndexOf("Stock", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                tabText.IndexOf("Item", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Item";
+            if (tabText.IndexOf("Sales", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Sales";
+            if (tabText.IndexOf("Purchase", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Purchase";
+            if (tabText.IndexOf("Customer", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Customer";
+            if (tabText.IndexOf("Vendor", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "Vendor";
+
+            return null;
         }
 
         public void ShowReportNavigator(string targetGroupKey = null) =>
