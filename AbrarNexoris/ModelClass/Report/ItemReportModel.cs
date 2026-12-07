@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -32,6 +32,7 @@ namespace ModelClass.Report
         public int UnitId { get; set; }
         public decimal Qty { get; set; }
         public decimal Packing { get; set; }
+        public decimal TotalQty => Qty * (Packing > 0 ? Packing : 1);
         public string IsBaseUnit { get; set; }
         public decimal Cost { get; set; }
         public string Way { get; set; }  // IN or OUT
@@ -55,6 +56,7 @@ namespace ModelClass.Report
         public string UnitName { get; set; }
         public decimal Qty { get; set; }
         public decimal Packing { get; set; }
+        public decimal TotalQty => Qty * (Packing > 0 ? Packing : 1);
         public string IsBaseUnit { get; set; }
         public string OrderStatus { get; set; }
     }
@@ -129,6 +131,7 @@ namespace ModelClass.Report
         public string UnitName { get; set; }
         public decimal Qty { get; set; }
         public decimal Packing { get; set; }
+        public decimal TotalQty => Qty * (Packing > 0 ? Packing : 1);
         public string IsBaseUnit { get; set; }
         public string OrderStatus { get; set; }
         public string PlatForm { get; set; }

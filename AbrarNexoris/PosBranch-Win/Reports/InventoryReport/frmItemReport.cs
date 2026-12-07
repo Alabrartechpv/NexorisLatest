@@ -1269,17 +1269,18 @@ namespace PosBranch_Win.Reports.InventoryReport
 
             ConfigureColumn(band, "SlNo", "Sl No", 55, null, HAlign.Center, 0);
             ConfigureColumn(band, "DT", "Date", 90, "dd-MM-yyyy", HAlign.Center, 1);
-            ConfigureColumn(band, "Operation", "Voucher Type", 110, null, HAlign.Left, 2);
+            ConfigureColumn(band, "Operation", "Voucher Type", 145, null, HAlign.Left, 2);
             ConfigureColumn(band, "RefNo", "Ref / Bill No", 95, null, HAlign.Center, 3);
             ConfigureColumn(band, "Account", "Party / Ledger Account", 160, null, HAlign.Left, 4);
             ConfigureColumn(band, "Way", "Way", 60, null, HAlign.Center, 5);
             ConfigureColumn(band, "Qty", "Qty", 80, "#,##0.00", HAlign.Right, 6);
             ConfigureColumn(band, "UnitName", "Unit", 70, null, HAlign.Center, 7);
             ConfigureColumn(band, "Packing", "Packing", 70, "#,##0.##", HAlign.Center, 8);
-            ConfigureColumn(band, "Cost", "Cost Price", 90, "₹ #,##0.00", HAlign.Right, 9);
-            ConfigureColumn(band, "UnitPrice", "Sales Price", 90, "₹ #,##0.00", HAlign.Right, 10);
-            ConfigureColumn(band, "Balance", "Stock Balance", 100, "#,##0.00", HAlign.Right, 11);
-            ConfigureColumn(band, "BranchName", "Branch", 110, null, HAlign.Left, 12);
+            ConfigureColumn(band, "TotalQty", "Total Qty", 85, "#,##0.00", HAlign.Right, 9);
+            ConfigureColumn(band, "Cost", "Cost Price", 90, "₹ #,##0.00", HAlign.Right, 10);
+            ConfigureColumn(band, "UnitPrice", "Sales Price", 90, "₹ #,##0.00", HAlign.Right, 11);
+            ConfigureColumn(band, "Balance", "Stock Balance", 100, "#,##0.00", HAlign.Right, 12);
+            ConfigureColumn(band, "BranchName", "Branch", 110, null, HAlign.Left, 13);
 
             ReportGridLayoutHelper.ApplySavedLayout("ItemReport", ultraGridTransactions, userHiddenColumnKeys);
             UpdateHeaderFilterIcons();
@@ -1628,6 +1629,16 @@ namespace PosBranch_Win.Reports.InventoryReport
 
                 if (reportData.Transactions != null && reportData.Transactions.Count > 0)
                 {
+                    reportData.Transactions = reportData.Transactions
+                        .OrderBy(t => string.Equals(t.Operation, "Opening Stock", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                        .ThenBy(t => t.DT.Date)
+                        .ThenBy(t => string.Equals(t.Way, "IN", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                        .ThenBy(t => t.DT)
+                        .ThenBy(t => t.RefId)
+                        .ThenBy(t => int.TryParse(t.RefNo, out int refNum) ? refNum : int.MaxValue)
+                        .ThenBy(t => t.RefNo, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+
                     string defaultUnit = reportData.PriceSettings?.FirstOrDefault(x => !string.IsNullOrEmpty(x.UnitName))?.UnitName;
                     if (string.IsNullOrWhiteSpace(defaultUnit)) defaultUnit = "UNIT";
 

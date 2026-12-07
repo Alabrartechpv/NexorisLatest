@@ -472,6 +472,20 @@ namespace PosBranch_Win.Reports.FinancialReports
         {
             if (e.Row == null || !e.Row.IsDataRow) return;
 
+            if (e.Row.Cells.Exists("AssetAdditions"))
+            {
+                decimal assetIn = Convert.ToDecimal(e.Row.Cells["AssetAdditions"].Value ?? 0);
+                e.Row.Cells["AssetAdditions"].Appearance.ForeColor = assetIn > 0 ? DebitGreen : ControlTextColor;
+                if (assetIn > 0) e.Row.Cells["AssetAdditions"].Appearance.FontData.Bold = DefaultableBoolean.True;
+            }
+
+            if (e.Row.Cells.Exists("AssetReductions"))
+            {
+                decimal assetOut = Convert.ToDecimal(e.Row.Cells["AssetReductions"].Value ?? 0);
+                e.Row.Cells["AssetReductions"].Appearance.ForeColor = assetOut > 0 ? CreditRed : ControlTextColor;
+                if (assetOut > 0) e.Row.Cells["AssetReductions"].Appearance.FontData.Bold = DefaultableBoolean.True;
+            }
+
             if (e.Row.Cells.Exists("DailyAssetChange"))
             {
                 decimal change = Convert.ToDecimal(e.Row.Cells["DailyAssetChange"].Value ?? 0);
@@ -628,7 +642,8 @@ namespace PosBranch_Win.Reports.FinancialReports
                 Form dlg = new Form
                 {
                     Text = $"{title} - Detailed Movement ({fromDate:dd-MM-yyyy} to {toDate:dd-MM-yyyy})",
-                    Size = new Size(950, 520),
+                    Size = new Size(1080, 540),
+                    MinimumSize = new Size(820, 420),
                     StartPosition = FormStartPosition.CenterParent,
                     BackColor = FormBackColor,
                     Font = new Font("Segoe UI", 9F)
@@ -650,10 +665,14 @@ namespace PosBranch_Win.Reports.FinancialReports
                 dt.Columns.Add("Narration", typeof(string));
                 dt.Columns.Add("UserName", typeof(string));
 
+                decimal totalIn = 0m;
+                decimal totalOut = 0m;
                 if (rpt.DrilldownRows != null)
                 {
                     foreach (var item in rpt.DrilldownRows)
                     {
+                        totalIn += item.InAmount;
+                        totalOut += item.OutAmount;
                         dt.Rows.Add(
                             item.TxDate != DateTime.MinValue ? (object)item.TxDate : DBNull.Value,
                             item.RefNo,
@@ -668,57 +687,133 @@ namespace PosBranch_Win.Reports.FinancialReports
                 }
 
                 grid.DataSource = dt;
-                grid.UseOsThemes = DefaultableBoolean.False;
+                SetupGridTheme(grid);
+                grid.DisplayLayout.AutoFitStyle = AutoFitStyle.ResizeAllColumns;
+                grid.DisplayLayout.Override.RowSizing = RowSizing.AutoFree;
+                grid.DisplayLayout.Override.CellMultiLine = DefaultableBoolean.True;
+                grid.DisplayLayout.Override.MinRowHeight = 24;
+                grid.DisplayLayout.Override.DefaultRowHeight = 24;
                 grid.InitializeLayout += (s, ev) =>
                 {
                     var b = ev.Layout.Bands[0];
                     b.ColHeadersVisible = true;
                     ev.Layout.Override.HeaderPlacement = HeaderPlacement.OncePerRowIsland;
-                    ev.Layout.Override.HeaderAppearance.BackColor = GridHeaderBlue;
-                    ev.Layout.Override.HeaderAppearance.BackColor2 = GridHeaderBlueDark;
-                    ev.Layout.Override.HeaderAppearance.BackGradientStyle = GradientStyle.Vertical;
-                    ev.Layout.Override.HeaderAppearance.ForeColor = Color.White;
-                    ev.Layout.Override.RowAlternateAppearance.BackColor = GridAltRow;
-                    ev.Layout.Override.CellClickAction = CellClickAction.RowSelect;
-                    ev.Layout.Override.AllowUpdate = DefaultableBoolean.False;
 
-                    if (b.Columns.Exists("TxDate")) { b.Columns["TxDate"].Header.Caption = "Date/Time"; b.Columns["TxDate"].Format = "dd-MM-yyyy HH:mm"; b.Columns["TxDate"].Width = 110; }
-                    if (b.Columns.Exists("RefNo")) { b.Columns["RefNo"].Header.Caption = "Voucher / Bill #"; b.Columns["RefNo"].Width = 110; }
-                    if (b.Columns.Exists("MovementType")) { b.Columns["MovementType"].Header.Caption = "Type"; b.Columns["MovementType"].Width = 90; }
-                    if (b.Columns.Exists("LedgerName")) { b.Columns["LedgerName"].Header.Caption = "Particulars / Account"; b.Columns["LedgerName"].Width = 200; }
+                    if (b.Columns.Exists("TxDate")) { b.Columns["TxDate"].Header.Caption = "Date/Time"; b.Columns["TxDate"].Format = "dd-MM-yyyy HH:mm"; b.Columns["TxDate"].Width = 115; b.Columns["TxDate"].CellAppearance.TextHAlign = HAlign.Center; }
+                    if (b.Columns.Exists("RefNo")) { b.Columns["RefNo"].Header.Caption = "Voucher / Bill #"; b.Columns["RefNo"].Width = 105; }
+                    if (b.Columns.Exists("MovementType")) { b.Columns["MovementType"].Header.Caption = "Type"; b.Columns["MovementType"].Width = 75; b.Columns["MovementType"].CellAppearance.TextHAlign = HAlign.Center; }
+                    if (b.Columns.Exists("LedgerName")) { b.Columns["LedgerName"].Header.Caption = "Particulars / Account"; b.Columns["LedgerName"].Width = 175; }
                     if (b.Columns.Exists("InAmount"))
                     {
                         b.Columns["InAmount"].Header.Caption = "Inflow / Add (+) ₹";
                         b.Columns["InAmount"].Format = "#,##0.00";
-                        b.Columns["InAmount"].Width = 100;
+                        b.Columns["InAmount"].Width = 110;
                         b.Columns["InAmount"].CellAppearance.TextHAlign = HAlign.Right;
                     }
                     if (b.Columns.Exists("OutAmount"))
                     {
                         b.Columns["OutAmount"].Header.Caption = "Outflow / Less (-) ₹";
                         b.Columns["OutAmount"].Format = "#,##0.00";
-                        b.Columns["OutAmount"].Width = 100;
+                        b.Columns["OutAmount"].Width = 110;
                         b.Columns["OutAmount"].CellAppearance.TextHAlign = HAlign.Right;
                     }
-                    if (b.Columns.Exists("Narration")) { b.Columns["Narration"].Header.Caption = "Narration / Details"; b.Columns["Narration"].Width = 180; }
-                    if (b.Columns.Exists("UserName")) { b.Columns["UserName"].Header.Caption = "User"; b.Columns["UserName"].Width = 80; }
+                    if (b.Columns.Exists("Narration")) { b.Columns["Narration"].Header.Caption = "Narration / Details"; b.Columns["Narration"].Width = 285; }
+                    if (b.Columns.Exists("UserName")) { b.Columns["UserName"].Header.Caption = "User"; b.Columns["UserName"].Width = 75; b.Columns["UserName"].CellAppearance.TextHAlign = HAlign.Center; }
+                };
+                grid.InitializeRow += (s, ev) =>
+                {
+                    if (ev.Row == null || !ev.Row.IsDataRow) return;
+
+                    if (ev.Row.Cells.Exists("InAmount"))
+                    {
+                        decimal inAmt = Convert.ToDecimal(ev.Row.Cells["InAmount"].Value ?? 0);
+                        ev.Row.Cells["InAmount"].Appearance.ForeColor = inAmt > 0 ? DebitGreen : Color.Gray;
+                        if (inAmt > 0) ev.Row.Cells["InAmount"].Appearance.FontData.Bold = DefaultableBoolean.True;
+                    }
+                    if (ev.Row.Cells.Exists("OutAmount"))
+                    {
+                        decimal outAmt = Convert.ToDecimal(ev.Row.Cells["OutAmount"].Value ?? 0);
+                        ev.Row.Cells["OutAmount"].Appearance.ForeColor = outAmt > 0 ? CreditRed : Color.Gray;
+                        if (outAmt > 0) ev.Row.Cells["OutAmount"].Appearance.FontData.Bold = DefaultableBoolean.True;
+                    }
                 };
 
-                Panel pnlClose = new Panel { Dock = DockStyle.Bottom, Height = 40, BackColor = Color.FromArgb(232, 246, 255) };
+                decimal netMovement = totalIn - totalOut;
+                string netSign = netMovement >= 0 ? "+" : "-";
+                Panel pnlTopSummary = new Panel
+                {
+                    Dock = DockStyle.Top,
+                    Height = 34,
+                    BackColor = Color.FromArgb(240, 247, 255),
+                    Padding = new Padding(10, 4, 10, 4)
+                };
+                Label lblCount = new Label
+                {
+                    Dock = DockStyle.Left,
+                    Width = 190,
+                    Text = $"Transactions: {dt.Rows.Count}",
+                    Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                    ForeColor = ControlTextColor,
+                    TextAlign = ContentAlignment.MiddleLeft
+                };
+                Label lblNet = new Label
+                {
+                    Dock = DockStyle.Right,
+                    Width = 240,
+                    Text = $"Net: {netSign}₹ {Math.Abs(netMovement):N2}",
+                    Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                    ForeColor = netMovement >= 0 ? DebitGreen : CreditRed,
+                    TextAlign = ContentAlignment.MiddleRight
+                };
+                Label lblOut = new Label
+                {
+                    Dock = DockStyle.Right,
+                    Width = 220,
+                    Text = $"Total Out (-): ₹ {totalOut:N2}",
+                    Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                    ForeColor = CreditRed,
+                    TextAlign = ContentAlignment.MiddleRight
+                };
+                Label lblIn = new Label
+                {
+                    Dock = DockStyle.Right,
+                    Width = 220,
+                    Text = $"Total In (+): ₹ {totalIn:N2}",
+                    Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                    ForeColor = DebitGreen,
+                    TextAlign = ContentAlignment.MiddleRight
+                };
+                pnlTopSummary.Controls.Add(lblCount);
+                pnlTopSummary.Controls.Add(lblIn);
+                pnlTopSummary.Controls.Add(lblOut);
+                pnlTopSummary.Controls.Add(lblNet);
+
+                Panel pnlClose = new Panel
+                {
+                    Dock = DockStyle.Bottom,
+                    Height = 42,
+                    BackColor = Color.FromArgb(232, 246, 255),
+                    Padding = new Padding(10, 7, 12, 7)
+                };
                 Button btnClose = new Button
                 {
                     Text = "Close (Esc)",
                     DialogResult = DialogResult.OK,
-                    Anchor = AnchorStyles.Right,
-                    Location = new Point(830, 8),
-                    Size = new Size(95, 26),
+                    Dock = DockStyle.Right,
+                    Width = 100,
+                    FlatStyle = FlatStyle.Flat,
                     BackColor = Color.FromArgb(232, 241, 252),
-                    ForeColor = ButtonTextBlue
+                    ForeColor = ButtonTextBlue,
+                    Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+                    Cursor = Cursors.Hand
                 };
+                btnClose.FlatAppearance.BorderColor = BorderBlue;
                 pnlClose.Controls.Add(btnClose);
 
                 dlg.Controls.Add(grid);
+                dlg.Controls.Add(pnlTopSummary);
                 dlg.Controls.Add(pnlClose);
+                grid.BringToFront();
                 dlg.AcceptButton = btnClose;
                 dlg.CancelButton = btnClose;
 
@@ -867,6 +962,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                 Dock = DockStyle.Fill
             };
             SetupGridTheme(_gridDayBreakdown);
+            _gridDayBreakdown.DisplayLayout.AutoFitStyle = AutoFitStyle.ResizeAllColumns;
             _gridDayBreakdown.DisplayLayout.Override.MinRowHeight = 22;
             _gridDayBreakdown.DisplayLayout.Override.DefaultRowHeight = 22;
             _gridDayBreakdown.InitializeRow += GridDayBreakdown_InitializeRow;
@@ -1000,7 +1096,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                 FormatDaywiseCol(b, "NetChange", "Day Net Change", 125, isBold: true, format: "+#,##0.00;-#,##0.00;0.00");
             }
 
-            _pnlDayBreakdown.Height = Math.Min(235, 62 + (dt.Rows.Count * 24));
+            _pnlDayBreakdown.Height = Math.Min(250, 74 + (dt.Rows.Count * 24));
             _pnlDayBreakdown.Visible = true;
             ultraGridDaywise.BringToFront();
         }
@@ -1015,6 +1111,20 @@ namespace PosBranch_Win.Reports.FinancialReports
 
             if (e.Row.Cells.Exists("Side"))
                 e.Row.Cells["Side"].Appearance.ForeColor = isAsset ? DebitGreen : CreditRed;
+
+            if (e.Row.Cells.Exists("Inflow"))
+            {
+                decimal inflow = Convert.ToDecimal(e.Row.Cells["Inflow"].Value ?? 0);
+                e.Row.Cells["Inflow"].Appearance.ForeColor = inflow > 0 ? DebitGreen : Color.Gray;
+                if (inflow > 0) e.Row.Cells["Inflow"].Appearance.FontData.Bold = DefaultableBoolean.True;
+            }
+
+            if (e.Row.Cells.Exists("Outflow"))
+            {
+                decimal outflow = Convert.ToDecimal(e.Row.Cells["Outflow"].Value ?? 0);
+                e.Row.Cells["Outflow"].Appearance.ForeColor = outflow > 0 ? CreditRed : Color.Gray;
+                if (outflow > 0) e.Row.Cells["Outflow"].Appearance.FontData.Bold = DefaultableBoolean.True;
+            }
 
             if (e.Row.Cells.Exists("ClosingBal"))
                 e.Row.Cells["ClosingBal"].Appearance.ForeColor = isAsset ? DebitGreen : CreditRed;
