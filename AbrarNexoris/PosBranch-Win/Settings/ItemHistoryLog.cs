@@ -463,6 +463,7 @@ namespace PosBranch_Win.Settings
             SetColumn("Barcode", "Barcode", 145);
             SetColumn("UOM", "UOM", 75);
             SetColumn("Qty", "Qty", 80);
+            SetColumn("CurrentStock", "Current Stock", 105);
             SetColumn("StockIn", "Stock In", 85);
             SetColumn("StockOut", "Stock Out", 90);
             SetColumn("QtyDifference", "Qty Difference", 110);
@@ -491,7 +492,7 @@ namespace PosBranch_Win.Settings
                 gridActivity.Columns["CreatedOn"].DefaultCellStyle.Format = "dd MMM yyyy hh:mm tt";
             }
 
-            foreach (string numericColumn in new[] { "Qty", "StockIn", "StockOut", "QtyDifference", "UnitCost", "RetailPrice", "WalkinPrice" })
+            foreach (string numericColumn in new[] { "Qty", "CurrentStock", "StockIn", "StockOut", "QtyDifference", "UnitCost", "RetailPrice", "WalkinPrice" })
             {
                 if (gridActivity.Columns.Contains(numericColumn))
                 {
@@ -1025,7 +1026,7 @@ namespace PosBranch_Win.Settings
                     DataRow row = summary.Rows[0];
                     string itemName = Convert.ToString(row["ItemName"]);
                     string barcode = Convert.ToString(row["Barcode"]);
-                    string stock = FormatDecimal(FirstDecimal(row, "CurrentStock"));
+                    string stock = row.IsNull("CurrentStock") ? "-" : FormatDecimal(FirstDecimal(row, "CurrentStock"));
                     DateTime createdOn = FirstDate(row, "CreatedOn");
                     lblDedicatedItemSummary.Text =
                         "Loaded item: " + FirstNonEmpty(itemName, searchText) +

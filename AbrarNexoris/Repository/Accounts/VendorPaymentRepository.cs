@@ -1228,6 +1228,55 @@ namespace Repository.Accounts
             return ds;
         }
 
+        public DataSet GetPaymentDataByMasterId(int paymentMasterId, int companyId, int branchId)
+        {
+            const string query = @"
+                SELECT * INTO #Payment
+                FROM dbo.VendorPaymentMaster
+                WHERE Id = @PaymentMasterId AND CompanyId = @CompanyId AND BranchId = @BranchId
+                    AND ISNULL(CancelFlag, 0) = 0;
+
+                SELECT * FROM #Payment;
+
+                SELECT d.*
+                FROM dbo.VendorPaymentDetails d
+                INNER JOIN #Payment m ON d.PaymentMasterId = m.Id
+                WHERE ISNULL(d.CancelFlag, 0) = 0
+                ORDER BY d.BillDate, d.BillNo;
+
+                SELECT l.LedgerName,
+                    CASE WHEN balance.Amount = 0 THEN '0'
+                         ELSE CONVERT(varchar(32), CONVERT(decimal(24,2), ABS(balance.Amount))) +
+                              CASE WHEN balance.Amount > 0 THEN ' Dr' ELSE ' Cr' END END AS Outstanding
+                FROM #Payment m
+                INNER JOIN dbo.LedgerMaster l ON l.LedgerID = m.VendorLedgerId AND l.BranchId = m.BranchId
+                OUTER APPLY (
+                    SELECT SUM(ISNULL(v.Debit, 0) - ISNULL(v.Credit, 0)) AS Amount
+                    FROM dbo.Vouchers v
+                    WHERE v.LedgerID = l.LedgerID AND v.BranchId = l.BranchId AND v.CancelFlag = 0
+                ) postings
+                CROSS APPLY (VALUES (ISNULL(postings.Amount, 0) + ISNULL(l.OpnDebit, 0) - ISNULL(l.OpnCredit, 0))) balance(Amount);";
+
+            using (var command = new SqlCommand(query, (SqlConnection)DataConnection))
+            using (var adapter = new SqlDataAdapter(command))
+            {
+                command.Parameters.Add("@PaymentMasterId", SqlDbType.Int).Value = paymentMasterId;
+                command.Parameters.Add("@CompanyId", SqlDbType.Int).Value = companyId;
+                command.Parameters.Add("@BranchId", SqlDbType.Int).Value = branchId;
+                var result = new DataSet();
+                try
+                {
+                    adapter.Fill(result);
+                    return result;
+                }
+                catch
+                {
+                    result.Dispose();
+                    throw;
+                }
+            }
+        }
+
         public DataTable GetPaymentHistory(int vendorLedgerId, long billNo)
         {
             DataTable dt = new DataTable();

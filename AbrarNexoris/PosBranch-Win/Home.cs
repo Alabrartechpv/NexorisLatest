@@ -121,6 +121,10 @@ namespace PosBranch_Win
             new ReportNavigatorDefinition("Analysis", "Balance Sheet", "BalanceSheet"),
             new ReportNavigatorDefinition("Analysis", "Trial Balance", "TrialBalance"),
             new ReportNavigatorDefinition("Analysis", "Cash & Bank Book", "CashBankBook"),
+            new ReportNavigatorDefinition("Analysis", Reports.FinancialReports.frmgrneralpaymentreport.Title,
+                Reports.FinancialReports.frmgrneralpaymentreport.ToolKey),
+            new ReportNavigatorDefinition("Analysis", Reports.FinancialReports.frmgrneralreceiptreport.Title,
+                Reports.FinancialReports.frmgrneralreceiptreport.ToolKey),
             new ReportNavigatorDefinition("Analysis", "General Ledger Statement", "GeneralLedger"),
             new ReportNavigatorDefinition("Analysis", "Daily Movement", "DailyFinancialMovement"),
             new ReportNavigatorDefinition("Analysis", "Day Book", "DayBook"),
@@ -1336,6 +1340,24 @@ namespace PosBranch_Win
             var item = group?.Items[report.Key];
             if (group?.Visible == true && item?.Visible == true)
                 SetActiveReportNavigatorItem(item);
+        }
+
+        internal void OpenVendorPaymentBill(VendorOutstandingReportRow bill)
+        {
+            var payment = Accounts.FrmPayment.ForVendorBill(bill);
+            string title = $"Payment - Bill #{bill.PurchaseNo} ({bill.LedgerID})";
+            if (OpenOrActivateFormTab(payment, title, "Payment") is Accounts.FrmPayment openedPayment &&
+                !ReferenceEquals(openedPayment, payment))
+                openedPayment.LoadBillFromReport(bill);
+        }
+
+        internal void OpenVendorPaymentVoucher(int paymentMasterId, int voucherId)
+        {
+            var payment = Accounts.FrmPayment.ForPaymentMaster(paymentMasterId);
+            string title = $"Payment #{voucherId} (ID {paymentMasterId})";
+            if (OpenOrActivateFormTab(payment, title, "Payment") is Accounts.FrmPayment openedPayment &&
+                !ReferenceEquals(openedPayment, payment))
+                openedPayment.LoadReportPayment(paymentMasterId);
         }
 
         internal void OpenStockAdjustmentForItem(int itemId, string barcode, string description, string unit, decimal stock)
@@ -3415,8 +3437,10 @@ namespace PosBranch_Win
             if (tk == "POSSettings") return "possettings";
             if (tk == "FinancialYearClosing") return "yearclosing";
             if (tk == "AppLanguage") return "applanguage";
-            if (tk == "GeneralPayment" || tk == "General Payment") return "generalpayment";
-            if (tk == "GeneralReceipt" || tk == "General Receipt") return "generalreceipt";
+            if (tk == "GeneralPayment" || tk == "General Payment" || tk == Reports.FinancialReports.frmgrneralpaymentreport.ToolKey ||
+                tk == Reports.FinancialReports.frmgrneralpaymentreport.Title) return "generalpayment";
+            if (tk == "GeneralReceipt" || tk == "General Receipt" || tk == Reports.FinancialReports.frmgrneralreceiptreport.ToolKey ||
+                tk == Reports.FinancialReports.frmgrneralreceiptreport.Title) return "generalreceipt";
             if (tk == "Journal") return "journal";
             if (tk == "Contra") return "contra";
             if (tk == "ManualPartyBalance" || tk == "Manual Party Balance") return "manualpartybalance";
@@ -4196,6 +4220,16 @@ namespace PosBranch_Win
             {
                 PosBranch_Win.Reports.FinancialReports.FrmTrialBalance tbReport = new PosBranch_Win.Reports.FinancialReports.FrmTrialBalance();
                 OpenFormInTabSafe(tbReport, "Trial Balance");
+            }
+            if (e.Tool.Key == Reports.FinancialReports.frmgrneralreceiptreport.ToolKey)
+            {
+                OpenOrActivateFormTab(new Reports.FinancialReports.frmgrneralreceiptreport(),
+                    Reports.FinancialReports.frmgrneralreceiptreport.Title, Reports.FinancialReports.frmgrneralreceiptreport.ToolKey);
+            }
+            if (e.Tool.Key == Reports.FinancialReports.frmgrneralpaymentreport.ToolKey)
+            {
+                OpenOrActivateFormTab(new Reports.FinancialReports.frmgrneralpaymentreport(),
+                    Reports.FinancialReports.frmgrneralpaymentreport.Title, Reports.FinancialReports.frmgrneralpaymentreport.ToolKey);
             }
             if (e.Tool.Key == "CashBankBook")
             {
@@ -7340,6 +7374,8 @@ namespace PosBranch_Win
                     keyToExecute == "ProfitLossAccount" ||
                     keyToExecute == "StockListingReport" ||
                     keyToExecute == "ActivityReport" ||
+                    keyToExecute == Reports.FinancialReports.frmgrneralpaymentreport.ToolKey ||
+                    keyToExecute == Reports.FinancialReports.frmgrneralreceiptreport.ToolKey ||
                     keyToExecute == "DeletionAuditReport" ||
                     keyToExecute == "InputGSTReport" ||
                     keyToExecute == "OutputGSTReport" ||
@@ -7383,7 +7419,9 @@ namespace PosBranch_Win
         {
             string permissionKey = actionKey == "SalesReturn" ? "salesreturnreport"
                 : actionKey == "PurchaseReturn" ? "purchasereturnreport"
-                : actionKey == "DatewiseCashInHandReport" ? "cashbankbook" : actionKey;
+                : actionKey == "DatewiseCashInHandReport" ? "cashbankbook"
+                : actionKey == Reports.FinancialReports.frmgrneralpaymentreport.ToolKey ? "generalpayment"
+                : actionKey == Reports.FinancialReports.frmgrneralreceiptreport.ToolKey ? "generalreceipt" : actionKey;
             return SessionContext.IsAdmin || SessionContext.CanView(permissionKey) ||
                 SessionContext.CanView(reportKey) || SessionContext.CanView(reportText);
         }

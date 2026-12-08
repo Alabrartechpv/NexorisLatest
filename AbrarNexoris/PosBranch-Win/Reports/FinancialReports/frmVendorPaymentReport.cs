@@ -68,6 +68,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             ultraComboVendor.KeyDown += ultraComboVendor_KeyDown;
             gridReport.InitializeLayout += gridReport_InitializeLayout;
             gridReport.InitializeRow += gridReport_InitializeRow;
+            gridReport.DoubleClickRow += gridReport_DoubleClickRow;
             gridReport.Resize += gridReport_Resize;
             button1.Click += button1_Click;
             ultraButton1.Click += ultraButton1_Click;
@@ -408,6 +409,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             layout.Override.SelectTypeRow = SelectType.Single;
             layout.Override.RowSelectors = DefaultableBoolean.True;
             layout.Override.RowSelectorWidth = 20;
+            layout.Override.ExpansionIndicator = ShowExpansionIndicator.CheckOnDisplay;
             layout.Override.RowSelectorNumberStyle = RowSelectorNumberStyle.RowIndex;
 
             layout.Appearance.BackColor = Color.White;
@@ -560,6 +562,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                     x.VendorLedgerId.ToString().IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0 ||
                     x.VoucherId.ToString().IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0 ||
                     x.PurchaseNo.ToString().IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    x.PaymentDetails.Any(detail => detail.BillNo.IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0) ||
                     (!string.IsNullOrWhiteSpace(x.DocumentNo) && x.DocumentNo.IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0) ||
                     (!string.IsNullOrWhiteSpace(x.PaymentMode) && x.PaymentMode.IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0) ||
                     (!string.IsNullOrWhiteSpace(x.Remark) && x.Remark.IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0) ||
@@ -669,23 +672,32 @@ namespace PosBranch_Win.Reports.FinancialReports
 
                 foreach (VendorPaymentReportRow row in rows)
                 {
-                    builder.AppendLine(string.Join(",",
-                        EscapeCsv(row.VoucherDate.ToString("yyyy-MM-dd")),
-                        EscapeCsv(row.DocumentNo),
-                        row.VendorLedgerId.ToString(),
-                        EscapeCsv(row.VendorName),
-                        row.Amount.ToString("F2"),
-                        row.Balance.ToString("F2"),
-                        EscapeCsv(row.PaymentMode),
-                        EscapeCsv(row.Remark),
-                        EscapeCsv(row.Status),
-                        EscapeCsv(row.PaymentReference)));
+                    if (row.PaymentDetails.Count == 0)
+                        AppendPaymentCsvRow(builder, row, row.Amount, row.Balance);
+                    else
+                        foreach (var detail in row.PaymentDetails)
+                            AppendPaymentCsvRow(builder, row, detail.PaymentAmount, detail.BalanceAmount);
                 }
 
                 File.WriteAllText(dialog.FileName, builder.ToString(), Encoding.UTF8);
                 MessageBox.Show("Report exported successfully.", "Export",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
+        }
+
+        private static void AppendPaymentCsvRow(StringBuilder builder, VendorPaymentReportRow row, decimal amount, decimal balance)
+        {
+            builder.AppendLine(string.Join(",",
+                EscapeCsv(row.VoucherDate.ToString("yyyy-MM-dd")),
+                EscapeCsv(row.DocumentNo),
+                row.VendorLedgerId.ToString(),
+                EscapeCsv(row.VendorName),
+                amount.ToString("F2"),
+                balance.ToString("F2"),
+                EscapeCsv(row.PaymentMode),
+                EscapeCsv(row.Remark),
+                EscapeCsv(row.Status),
+                EscapeCsv(row.PaymentReference)));
         }
 
         private static string EscapeCsv(string value)
@@ -787,7 +799,7 @@ namespace PosBranch_Win.Reports.FinancialReports
 
             ConfigureGridColumn(band, "VoucherDate", "Payment Date", 108, "dd-MMM-yyyy", HAlign.Left, 0);
             ConfigureGridColumn(band, "VoucherId", "Voucher No", 85, null, HAlign.Left, 1);
-            ConfigureGridColumn(band, "PurchaseNo", "Bill No", 80, null, HAlign.Left, 2);
+            ConfigureGridColumn(band, "PurchaseNo", "Bill No", 80, "0;-0;''", HAlign.Left, 2);
             ConfigureGridColumn(band, "VendorLedgerId", "Vendor Code", 73, null, HAlign.Right, 3);
             ConfigureGridColumn(band, "VendorName", "Vendor Name", 190, null, HAlign.Left, 4);
             ConfigureGridColumn(band, "Amount", "Paid Amount", 75, "#,##0.00", HAlign.Right, 5);
@@ -815,10 +827,56 @@ namespace PosBranch_Win.Reports.FinancialReports
                 band.Columns["Balance"].CellAppearance.ForeColor = Color.FromArgb(191, 54, 12);
             }
 
+            if (e.Layout.Bands.Count > 1)
+            {
+                UltraGridBand details = e.Layout.Bands[1];
+                details.Header.Caption = "Payment Details";
+                details.Override.RowSelectors = DefaultableBoolean.False;
+                ConfigureGridColumn(details, "BillNo", "Bill No", 95, null, HAlign.Left, 0);
+                ConfigureGridColumn(details, "BillDate", "Bill Date", 110, "dd-MMM-yyyy", HAlign.Left, 1);
+                ConfigureGridColumn(details, "BillAmount", "Bill Amount", 110, "#,##0.00", HAlign.Right, 2);
+                ConfigureGridColumn(details, "PreviouslyPaid", "Previously Paid", 110, "#,##0.00", HAlign.Right, 3);
+                ConfigureGridColumn(details, "PaymentAmount", "Allocated Payment", 125, "#,##0.00", HAlign.Right, 4);
+                ConfigureGridColumn(details, "BalanceAmount", "Balance at Payment", 130, "#,##0.00", HAlign.Right, 5);
+            }
+
             e.Layout.AutoFitStyle = AutoFitStyle.None;
             CreateFooterCells();
             UpdateFooterCellPositions();
             UpdateFooterValues();
+        }
+
+        private void gridReport_DoubleClickRow(object sender, DoubleClickRowEventArgs e)
+        {
+            if (e.Row == null || !e.Row.IsDataRow)
+                return;
+
+            UltraGridRow paymentRow = e.Row.ListObject is VendorPaymentReportDetail ? e.Row.ParentRow : e.Row;
+            if (!(paymentRow?.ListObject is VendorPaymentReportRow payment) || payment.PaymentMasterId <= 0)
+                return;
+
+            try
+            {
+                var home = Application.OpenForms.OfType<Home>().FirstOrDefault();
+                if (home != null)
+                {
+                    home.OpenVendorPaymentVoucher(payment.PaymentMasterId, payment.VoucherId);
+                }
+                else if (SessionContext.IsAdmin || SessionContext.CanView("payment"))
+                {
+                    Accounts.FrmPayment.ForPaymentMaster(payment.PaymentMasterId).Show(this);
+                }
+                else
+                {
+                    MessageBox.Show(this, "You do not have permission to open Vendor Payment.", "Vendor Payment",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Unable to open the payment.\n" + ex.Message, "Vendor Payment",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void gridReport_InitializeRow(object sender, InitializeRowEventArgs e)

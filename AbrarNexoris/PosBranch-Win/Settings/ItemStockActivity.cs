@@ -365,7 +365,8 @@ namespace PosBranch_Win.Settings
             SetColumn("Qty", "Qty", 80);
             SetColumn("UnitPrice", "Unit Price", 95);
             SetColumn("SellingPrice", "Selling Price", 105);
-            SetColumn("Stock", "Stock", 85);
+            SetColumn("Stock", "Stock After", 85);
+            SetColumn("CurrentStock", "Current Stock", 105);
             SetColumn("StockIn", "Stock In", 90);
             SetColumn("StockOut", "Stock Out", 90);
             SetColumn("AdjustmentQty", "Adjustment Qty", 115);
@@ -395,7 +396,12 @@ namespace PosBranch_Win.Settings
                 gridActivity.Columns["CreatedOn"].DefaultCellStyle.Format = "dd MMM yyyy hh:mm tt";
             }
 
-            foreach (string numericColumn in new[] { "Qty", "UnitPrice", "SellingPrice", "Stock", "StockIn", "StockOut", "AdjustmentQty", "NewBalance", "QtyDifference", "Available", "Hold" })
+            if (gridActivity.Columns.Contains("CurrentStock") && gridActivity.Columns.Contains("StockIn"))
+            {
+                gridActivity.Columns["CurrentStock"].DisplayIndex = gridActivity.Columns["StockIn"].DisplayIndex;
+            }
+
+            foreach (string numericColumn in new[] { "Qty", "UnitPrice", "SellingPrice", "Stock", "CurrentStock", "StockIn", "StockOut", "AdjustmentQty", "NewBalance", "QtyDifference", "Available", "Hold" })
             {
                 if (gridActivity.Columns.Contains(numericColumn))
                 {
@@ -436,7 +442,7 @@ namespace PosBranch_Win.Settings
                 decimal qtyDifference = stockIn != 0m || stockOut != 0m
                     ? stockIn - stockOut
                     : FirstDecimal(row, "QtyDifference", "Qty Difference", "MovementQty");
-                if (qtyDifference == 0m)
+                if (row.IsNull("QtyDifference") && qtyDifference == 0m)
                 {
                     qtyDifference = FirstDecimal(row, "AdjustmentQty", "Adjustment Qty");
                 }
@@ -445,14 +451,14 @@ namespace PosBranch_Win.Settings
                     decimal returnedQty = FirstDecimal(row, "Returned", "ReturnedQty", "ReturnQty", "Returnqty", "Returned qty");
                     if (returnedQty != 0m)
                     {
-                        if (qtyDifference == 0m)
+                        if (row.IsNull("QtyDifference") && qtyDifference == 0m)
                         {
                             qtyDifference = 0m - Math.Abs(returnedQty);
                         }
                         row["Qty"] = Math.Abs(returnedQty);
                     }
                 }
-                if (qtyDifference == 0m)
+                if (row.IsNull("QtyDifference") && qtyDifference == 0m)
                 {
                     qtyDifference = FirstDecimal(row, "Qty");
                     if (IsStockOutAction(action))
@@ -461,7 +467,7 @@ namespace PosBranch_Win.Settings
                     }
                 }
 
-                SetIfEmpty(row, "QtyDifference", qtyDifference);
+                if (row.IsNull("QtyDifference")) row["QtyDifference"] = qtyDifference;
                 decimal adjustmentQty = FirstDecimal(row, "AdjustmentQty", "Adjustment Qty");
                 if (adjustmentQty == 0m && IsManualStockAction(action))
                 {
@@ -470,11 +476,11 @@ namespace PosBranch_Win.Settings
                 SetIfEmpty(row, "AdjustmentQty", adjustmentQty);
                 SetIfEmpty(row, "NewBalance", FirstDecimal(row, "NewBalance", "New Balance", "PhysicalStock"));
 
-                if (stockIn == 0m && IsStockInAction(action) && qtyDifference > 0m)
+                if (row.IsNull("StockIn") && stockIn == 0m && IsStockInAction(action) && qtyDifference > 0m)
                 {
                     stockIn = qtyDifference;
                 }
-                if (stockOut == 0m && IsStockOutAction(action) && qtyDifference < 0m)
+                if (row.IsNull("StockOut") && stockOut == 0m && IsStockOutAction(action) && qtyDifference < 0m)
                 {
                     stockOut = Math.Abs(qtyDifference);
                 }

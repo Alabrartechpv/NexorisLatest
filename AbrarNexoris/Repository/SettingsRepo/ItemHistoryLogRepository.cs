@@ -12,6 +12,7 @@ namespace Repository.SettingsRepo
         {
             DataTable combined = CreateCombinedTable();
             DataTable itemRows = ExecuteItemHistoryProcedure("GET", fromDate, toDate, userName, string.Empty, itemSearch);
+            PopulateMasterCurrentStock(itemRows, fromDate, toDate);
             foreach (DataRow row in itemRows.Rows)
             {
                 combined.ImportRow(row);
@@ -108,7 +109,7 @@ END
 ),
 PickedItem AS
 (
-    SELECT TOP 1 im.ItemId, im.Description, im.Barcode
+    SELECT TOP 1 im.ItemId, im.Description, im.Barcode, im.BaseUnitId
     FROM dbo.ItemMaster im
     WHERE im.ItemId IN (SELECT ItemId FROM MatchingItemIds)
     ORDER BY im.ItemId
@@ -116,14 +117,14 @@ PickedItem AS
 SELECT
     CAST(ISNULL(pi.Description, N'') AS NVARCHAR(250)) AS ItemName,
     CAST(ISNULL(pi.Barcode, N'') AS NVARCHAR(100)) AS Barcode,
-    CAST(ISNULL(stock.CurrentStock, 0) AS DECIMAL(18,4)) AS CurrentStock,
+    CAST(stock.CurrentStock AS DECIMAL(18,4)) AS CurrentStock,
     created.CreatedOn
 FROM PickedItem pi
 OUTER APPLY
 (
-    SELECT SUM(ISNULL(ps.Stock, 0)) AS CurrentStock
+    SELECT SUM(ps.Stock) AS CurrentStock
     FROM dbo.PriceSettings ps
-    WHERE ps.ItemId = pi.ItemId
+    WHERE ps.ItemId = pi.ItemId AND ps.UnitId = pi.BaseUnitId
       AND (@CompanyId = 0 OR ISNULL(ps.CompanyId, 0) = @CompanyId)
       AND (@BranchId = 0 OR ISNULL(ps.BranchId, 0) = @BranchId)
 ) stock
@@ -374,6 +375,64 @@ END", (SqlConnection)DataConnection))
             }
         }
 
+        private void PopulateMasterCurrentStock(DataTable rows, DateTime fromDate, DateTime toDate)
+        {
+            if (rows.Rows.Count == 0)
+            {
+                return;
+            }
+
+            var rowsByLogId = new Dictionary<long, DataRow>();
+            foreach (DataRow row in rows.Rows)
+            {
+                rowsByLogId[FirstLong(row, "SortNo")] = row;
+            }
+
+            try
+            {
+                DataConnection.Open();
+                using (SqlCommand cmd = new SqlCommand(@"
+SELECT ial.ItemActivityLogId, CAST(ps.Stock AS decimal(18,4)) AS CurrentStock
+FROM dbo.ItemActivityLog ial
+INNER JOIN dbo.ItemMaster im ON im.ItemId = ial.ItemId
+INNER JOIN dbo.PriceSettings ps ON ps.ItemId = ial.ItemId AND ps.UnitId = im.BaseUnitId
+    AND ps.CompanyId = ial.CompanyId AND ps.BranchId = ial.BranchId
+WHERE ial.CreatedOn >= @FromDate AND ial.CreatedOn < DATEADD(day, 1, @ToDate)
+  AND (@CompanyId = 0 OR ial.CompanyId = @CompanyId)
+  AND (@BranchId = 0 OR ial.BranchId = @BranchId)
+  AND (@FinYearId = 0 OR ial.FinYearId = @FinYearId);", (SqlConnection)DataConnection))
+                {
+                    cmd.Parameters.AddWithValue("@FromDate", fromDate.Date);
+                    cmd.Parameters.AddWithValue("@ToDate", toDate.Date);
+                    cmd.Parameters.AddWithValue("@CompanyId", SessionContext.CompanyId);
+                    cmd.Parameters.AddWithValue("@BranchId", SessionContext.BranchId);
+                    cmd.Parameters.AddWithValue("@FinYearId", SessionContext.FinYearId);
+                    using (SqlDataReader reader = cmd.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            DataRow row;
+                            if (rowsByLogId.TryGetValue(Convert.ToInt64(reader["ItemActivityLogId"]), out row))
+                            {
+                                row["CurrentStock"] = reader["CurrentStock"];
+                            }
+                        }
+                    }
+                }
+            }
+            catch (SqlException ex)
+            {
+                System.Diagnostics.Debug.WriteLine("Unable to load current stock for item history: " + ex.Message);
+            }
+            finally
+            {
+                if (DataConnection.State == ConnectionState.Open)
+                {
+                    DataConnection.Close();
+                }
+            }
+        }
+
         private static DataTable CreateCombinedTable()
         {
             var table = new DataTable();
@@ -388,6 +447,7 @@ END", (SqlConnection)DataConnection))
             table.Columns.Add("Barcode", typeof(string));
             table.Columns.Add("UOM", typeof(string));
             table.Columns.Add("Qty", typeof(decimal));
+            table.Columns.Add("CurrentStock", typeof(decimal));
             table.Columns.Add("StockIn", typeof(decimal));
             table.Columns.Add("StockOut", typeof(decimal));
             table.Columns.Add("QtyDifference", typeof(decimal));
@@ -427,6 +487,10 @@ END", (SqlConnection)DataConnection))
             row["Barcode"] = FirstText(source, "Barcode");
             row["UOM"] = FirstText(source, "UOM");
             row["Qty"] = FirstDecimal(source, "Qty");
+            if (source.Table.Columns.Contains("CurrentStock"))
+            {
+                row["CurrentStock"] = source["CurrentStock"];
+            }
             row["StockIn"] = stockIn;
             row["StockOut"] = stockOut;
             row["QtyDifference"] = movement;

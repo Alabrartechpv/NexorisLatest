@@ -596,19 +596,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             if (e.Layout.Bands.Count > 1)
             {
                 UltraGridBand childBand = e.Layout.Bands[1];
-                childBand.HeaderVisible = true;
-                childBand.Header.Caption = "Payment History & Adjustments";
-                childBand.Header.Appearance.BackColor = Color.FromArgb(41, 128, 185);
-                childBand.Header.Appearance.ForeColor = Color.White;
-                childBand.Header.Appearance.FontData.Bold = DefaultableBoolean.True;
-                childBand.Override.AllowAddNew = AllowAddNew.No;
-                childBand.Override.AllowDelete = DefaultableBoolean.False;
-                childBand.Override.AllowUpdate = DefaultableBoolean.False;
-                childBand.Override.RowSelectors = DefaultableBoolean.False;
-                childBand.Override.HeaderAppearance.BackColor = Color.FromArgb(70, 130, 180);
-                childBand.Override.HeaderAppearance.ForeColor = Color.White;
-                childBand.Override.HeaderAppearance.FontData.Bold = DefaultableBoolean.True;
-                childBand.Override.RowAlternateAppearance.BackColor = Color.FromArgb(246, 250, 255);
+                StyleDetailBand(childBand, "Payment History & Adjustments");
 
                 foreach (UltraGridColumn column in childBand.Columns)
                 {
@@ -1227,7 +1215,13 @@ namespace PosBranch_Win.Reports.FinancialReports
             try
             {
                 if (e.Row == null || !e.Row.IsDataRow) return;
-                if (e.Row.Band != null && e.Row.Band.Index != 0) return;
+                if (e.Row.ListObject is VendorBillPaymentDetail detail &&
+                    e.Row.ParentRow?.ListObject is VendorOutstandingReportRow bill)
+                {
+                    using (var history = new PosBranch_Win.DialogBox.FrmViewPayment(bill, detail))
+                        history.ShowDialog(this);
+                    return;
+                }
 
                 var row = e.Row.ListObject as VendorOutstandingReportRow;
                 if (row == null) return;
@@ -1263,11 +1257,29 @@ namespace PosBranch_Win.Reports.FinancialReports
 
                     frmDebitNote.Show();
                     frmDebitNote.BringToFront();
+                    return;
                 }
+
+                if (row.PurchaseNo <= 0 || row.LedgerID <= 0)
+                {
+                    MessageBox.Show(this, "This row is not linked to a purchase bill.", "Vendor Payment",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                var home = Application.OpenForms.OfType<Home>().FirstOrDefault();
+                if (home != null)
+                    home.OpenVendorPaymentBill(row);
+                else if (SessionContext.IsAdmin || SessionContext.CanView("payment"))
+                    PosBranch_Win.Accounts.FrmPayment.ForVendorBill(row).Show(this);
+                else
+                    MessageBox.Show(this, "You do not have permission to open Vendor Payment.", "Vendor Payment",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Error opening Debit Note: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("Unable to open the selected bill or its history. " + ex.Message, "Error",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
