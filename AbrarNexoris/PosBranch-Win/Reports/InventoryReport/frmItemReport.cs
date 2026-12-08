@@ -1268,7 +1268,7 @@ namespace PosBranch_Win.Reports.InventoryReport
             }
 
             ConfigureColumn(band, "SlNo", "Sl No", 55, null, HAlign.Center, 0);
-            ConfigureColumn(band, "DT", "Date & Time", 115, "dd-MM-yyyy HH:mm", HAlign.Center, 1);
+            ConfigureColumn(band, "DT", "Date & Time", 135, "dd-MM-yyyy HH:mm:ss", HAlign.Center, 1);
             ConfigureColumn(band, "Operation", "Voucher Type", 145, null, HAlign.Left, 2);
             ConfigureColumn(band, "RefNo", "Ref / Bill No", 95, null, HAlign.Center, 3);
             ConfigureColumn(band, "Account", "Party / Ledger Account", 160, null, HAlign.Left, 4);
@@ -1664,8 +1664,7 @@ namespace PosBranch_Win.Reports.InventoryReport
                         t.Balance = runningBalance;
                     }
 
-                    // Display newest transactions at the top and oldest (Opening Stock) at the bottom
-                    // while preserving the chronologically calculated Running Stock on each row.
+                    // Show the newest movement first after calculating balances from opening stock forward.
                     reportData.Transactions.Reverse();
                 }
 
@@ -1706,7 +1705,7 @@ namespace PosBranch_Win.Reports.InventoryReport
                     decimal latestCost = reportData.Transactions
                         .Where(x => x.Cost > 0)
                         .Select(getUnitCost)
-                        .LastOrDefault();
+                        .FirstOrDefault();
 
                     if (latestCost == 0 && reportData.PriceSettings != null && reportData.PriceSettings.Count > 0)
                     {

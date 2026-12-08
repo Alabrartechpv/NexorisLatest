@@ -4,8 +4,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlClient;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using System.Xml.Linq;
 
 namespace Repository.ReportRepository
 {
@@ -14,6 +13,16 @@ namespace Repository.ReportRepository
     /// </summary>
     public class ItemReportRepo : BaseRepostitory
     {
+        private static readonly Dictionary<string, string> ActivityTables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "Purchase", "PurchaseActivityLog" },
+            { "Sales", "SalesActivityLog" },
+            { "Purchase Return", "PurchaseReturnActivityLog" },
+            { "Sales Return", "SalesReturnActivityLog" },
+            { "Stock Adjustment", "StockAdjustmentActivityLog" },
+            { "Adjustment", "StockAdjustmentActivityLog" }
+        };
+
         /// <summary>
         /// Get complete Item Report data with all result sets
         /// </summary>
@@ -192,6 +201,8 @@ namespace Repository.ReportRepository
                         }
                     }
                 }
+
+                ApplyActivityTimestamps(reportData.Transactions, finYearId, companyId);
             }
             catch (Exception ex)
             {
@@ -203,6 +214,60 @@ namespace Repository.ReportRepository
             }
 
             return reportData;
+        }
+
+        private void ApplyActivityTimestamps(List<ItemTransactionModel> transactions, int finYearId, int companyId)
+        {
+            var documents = transactions
+                .Where(t => ActivityTables.ContainsKey(t.Operation) && long.TryParse(t.RefNo, out _))
+                .GroupBy(t => ActivityTables[t.Operation]);
+
+            foreach (var documentGroup in documents)
+            {
+                var rowsByDocument = documentGroup.ToLookup(t => Tuple.Create(t.BranchId, long.Parse(t.RefNo)));
+                var references = new XElement("Documents", rowsByDocument.Select(document =>
+                    new XElement("Document", new XAttribute("BranchId", document.Key.Item1),
+                        new XAttribute("Number", document.Key.Item2))));
+
+                // Table names come from ActivityTables. Match the same original save timestamps shown in Activity Report.
+                string table = documentGroup.Key;
+                string sql = $@"
+IF OBJECT_ID(N'dbo.{table}', N'U') IS NOT NULL
+BEGIN
+    SELECT log.BranchId, log.TransactionNo, MIN(log.CreatedOn) AS SavedOn
+    FROM @Documents.nodes('/Documents/Document') AS documents(entry)
+    JOIN dbo.[{table}] AS log
+        ON log.BranchId = documents.entry.value('(@BranchId)[1]', 'int')
+       AND log.TransactionNo = documents.entry.value('(@Number)[1]', 'bigint')
+    WHERE log.CompanyId = @CompanyId
+      AND log.FinYearId = @FinYearId
+      AND (log.ActivityType = N'SAVE' OR (@IsSales = 1 AND log.ActivityType = N'HOLD COMPLETED'))
+      AND log.CreatedOn IS NOT NULL
+    GROUP BY log.BranchId, log.TransactionNo;
+END";
+
+                using (var cmd = new SqlCommand(sql, (SqlConnection)DataConnection))
+                {
+                    cmd.CommandTimeout = 120;
+                    cmd.Parameters.Add("@CompanyId", SqlDbType.Int).Value = companyId;
+                    cmd.Parameters.Add("@FinYearId", SqlDbType.Int).Value = finYearId;
+                    cmd.Parameters.Add("@IsSales", SqlDbType.Bit).Value = table == "SalesActivityLog";
+                    cmd.Parameters.Add("@Documents", SqlDbType.Xml).Value = references.ToString(SaveOptions.DisableFormatting);
+
+                    using (var reader = cmd.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            var key = Tuple.Create(reader.GetInt32(0), Convert.ToInt64(reader.GetValue(1)));
+                            DateTime savedOn = reader.GetDateTime(2);
+                            foreach (var transaction in rowsByDocument[key])
+                            {
+                                transaction.DT = savedOn;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
