@@ -10,14 +10,31 @@ namespace Repository.SettingsRepo
     {
         public DataTable GetItemStockActivityLog(DateTime fromDate, DateTime toDate, string userName, string action, string itemSearch)
         {
-            DataTable result = ExecuteTable("GET", fromDate, toDate, userName, action, itemSearch);
-            AppendRecoveredPurchaseRows(result, fromDate, toDate, userName, action, itemSearch);
-            ApplyActivityLogMetadata(result, fromDate, toDate);
-            ResolveMissingStockPartyNames(result);
-            ApplyActivityQuantitySnapshots(result);
-            NormalizePurchaseReturnMovements(result);
+            // Roll back newer movements before applying the grid filters.
+            DateTime endOfTimeline = new DateTime(9999, 12, 30);
+            DataTable result = ExecuteTable("GET", fromDate, endOfTimeline, string.Empty, string.Empty, itemSearch);
+            AppendRecoveredPurchaseRows(result, fromDate, endOfTimeline, string.Empty, string.Empty, itemSearch);
+            ApplyActivityLogMetadata(result, fromDate, endOfTimeline);
             result = SortActivityTable(result);
+            KeepLatestSavedLines(result);
+            NormalizePurchaseReturnMovements(result);
             ApplyStableStockTimeline(result);
+
+            for (int index = result.Rows.Count - 1; index >= 0; index--)
+            {
+                DataRow row = result.Rows[index];
+                if (ToDateTime(row, "CreatedOn").Date > toDate.Date ||
+                    (!string.IsNullOrWhiteSpace(userName) &&
+                     !string.Equals(Convert.ToString(row["UserName"]), userName, StringComparison.OrdinalIgnoreCase)) ||
+                    (!string.IsNullOrWhiteSpace(action) &&
+                     !string.Equals(Convert.ToString(row["Action"]), action, StringComparison.OrdinalIgnoreCase)))
+                {
+                    result.Rows.RemoveAt(index);
+                }
+            }
+
+            ResolveMissingStockPartyNames(result);
+            AssignDisplayLogNumbers(result);
             return result;
         }
 
@@ -365,129 +382,29 @@ WHERE ISNULL(pm.UserName, N'') <> N''
             }
         }
 
-        private static void ApplyActivityQuantitySnapshots(DataTable rows)
+        private static void KeepLatestSavedLines(DataTable rows)
         {
-            if (rows == null ||
-                !rows.Columns.Contains("ActivityQty") ||
-                !rows.Columns.Contains("ActivityType") ||
-                !rows.Columns.Contains("ActivityLogId"))
+            // The procedure joins each current detail line to every audit event on its
+            // document. The current detail quantity belongs to the latest version only.
+            var latestVersions = new Dictionary<string, DataRow>(StringComparer.OrdinalIgnoreCase);
+            for (int index = 0; index < rows.Rows.Count;)
             {
-                return;
-            }
-
-            EnsureColumn(rows, "StockIn", typeof(decimal));
-            EnsureColumn(rows, "StockOut", typeof(decimal));
-            EnsureColumn(rows, "QtyDifference", typeof(decimal));
-
-            var groups = new Dictionary<string, List<DataRow>>(StringComparer.OrdinalIgnoreCase);
-            foreach (DataRow row in rows.Rows)
-            {
-                string activityType = Convert.ToString(row["ActivityType"]);
-                if ((!string.Equals(activityType, "SAVE", StringComparison.OrdinalIgnoreCase) &&
-                     !string.Equals(activityType, "UPDATE", StringComparison.OrdinalIgnoreCase)) ||
-                    row["ActivityQty"] == DBNull.Value ||
-                    !CanApplyActivitySnapshot(rows, row))
+                DataRow row = rows.Rows[index];
+                string action = GetMetadataAction(Convert.ToString(row["Action"]));
+                string key = string.Join("|", BuildStockTimelineKey(row), action, ToLong(row, "FinYearId"),
+                    ToLong(row, "TransactionNo"), ToLong(row, "SlNo"), ToLong(row, "UnitId"));
+                DataRow latest;
+                if (ToLong(row, "TransactionNo") > 0 && latestVersions.TryGetValue(key, out latest) &&
+                    (ToLong(row, "ActivityLogId") != ToLong(latest, "ActivityLogId") ||
+                     ToDateTime(row, "CreatedOn") != ToDateTime(latest, "CreatedOn")))
                 {
+                    rows.Rows.RemoveAt(index);
                     continue;
                 }
 
-                string key = string.Join("|",
-                    Convert.ToString(row["Action"]),
-                    ToLong(row, "TransactionNo"),
-                    ToLong(row, "ItemId"),
-                    ToLong(row, "UnitId"));
-
-                List<DataRow> group;
-                if (!groups.TryGetValue(key, out group))
-                {
-                    group = new List<DataRow>();
-                    groups[key] = group;
-                }
-
-                group.Add(row);
+                latestVersions[key] = row;
+                index++;
             }
-
-            foreach (List<DataRow> group in groups.Values)
-            {
-                group.Sort((left, right) =>
-                {
-                    int dateCompare = ToDateTime(left, "CreatedOn").CompareTo(ToDateTime(right, "CreatedOn"));
-                    return dateCompare != 0
-                        ? dateCompare
-                        : ToLong(left, "ActivityLogId").CompareTo(ToLong(right, "ActivityLogId"));
-                });
-
-                decimal? previousSignedSnapshot = null;
-                foreach (DataRow row in group)
-                {
-                    decimal snapshotQty = Math.Abs(ToDecimal(row, "ActivityQty"));
-                    decimal signedSnapshot = IsNaturallyStockOut(Convert.ToString(row["Action"]))
-                        ? 0m - snapshotQty
-                        : snapshotQty;
-                    bool isUpdate = string.Equals(Convert.ToString(row["ActivityType"]), "UPDATE", StringComparison.OrdinalIgnoreCase);
-                    decimal movement = isUpdate && previousSignedSnapshot.HasValue
-                        ? signedSnapshot - previousSignedSnapshot.Value
-                        : signedSnapshot;
-
-                    if (rows.Columns.Contains("Qty"))
-                    {
-                        // Qty is the value entered on this transaction snapshot.
-                        // StockIn/StockOut and QtyDifference represent only the
-                        // movement caused by an update.
-                        row["Qty"] = snapshotQty;
-                    }
-                    row["StockIn"] = movement > 0m ? movement : 0m;
-                    row["StockOut"] = movement < 0m ? Math.Abs(movement) : 0m;
-                    row["QtyDifference"] = movement;
-                    previousSignedSnapshot = signedSnapshot;
-                }
-            }
-        }
-
-        private static bool CanApplyActivitySnapshot(DataTable rows, DataRow current)
-        {
-            string activityBarcode = Convert.ToString(current["ActivityBarcode"]);
-            string rowBarcode = current.Table.Columns.Contains("Barcode")
-                ? Convert.ToString(current["Barcode"])
-                : string.Empty;
-
-            if (!string.IsNullOrWhiteSpace(activityBarcode) &&
-                !string.Equals(activityBarcode, "Multiple", StringComparison.OrdinalIgnoreCase))
-            {
-                return string.Equals(activityBarcode.Trim(), rowBarcode.Trim(), StringComparison.OrdinalIgnoreCase);
-            }
-
-            long itemId = 0;
-            int distinctItems = 0;
-            foreach (DataRow row in rows.Rows)
-            {
-                if (!string.Equals(Convert.ToString(row["Action"]), Convert.ToString(current["Action"]), StringComparison.OrdinalIgnoreCase) ||
-                    ToLong(row, "TransactionNo") != ToLong(current, "TransactionNo"))
-                {
-                    continue;
-                }
-
-                long candidateItemId = ToLong(row, "ItemId");
-                if (candidateItemId > 0 && candidateItemId != itemId)
-                {
-                    itemId = candidateItemId;
-                    distinctItems++;
-                    if (distinctItems > 1)
-                    {
-                        return false;
-                    }
-                }
-            }
-
-            return distinctItems == 1;
-        }
-
-        private static bool IsNaturallyStockOut(string action)
-        {
-            return string.Equals(action, "Sales", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(action, "Purchase Return", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(action, "Stock OUT", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(action, "Stock Out", StringComparison.OrdinalIgnoreCase);
         }
 
         private void NormalizePurchaseReturnMovements(DataTable rows)
@@ -509,10 +426,7 @@ WHERE ISNULL(pm.UserName, N'') <> N''
                     continue;
                 }
 
-                if (rows.Columns.Contains("ActivityQty") &&
-                    rows.Columns.Contains("ActivityType") &&
-                    row["ActivityQty"] != DBNull.Value &&
-                    !string.IsNullOrWhiteSpace(Convert.ToString(row["ActivityType"])))
+                if (!row.IsNull("QtyDifference"))
                 {
                     continue;
                 }
@@ -664,8 +578,6 @@ WHERE PReturnNo = @PReturnNo
                 CopyIfColumnExists(row, metadata, "CounterSessionId");
                 CopyIfColumnExists(row, metadata, "ActivityLogId");
                 CopyIfColumnExists(row, metadata, "ActivityType");
-                CopyIfColumnExists(row, metadata, "ActivityQty");
-                CopyIfColumnExists(row, metadata, "ActivityBarcode");
                 CopyIfColumnExists(row, metadata, "PartyName");
             }
         }
@@ -737,8 +649,6 @@ SELECT
     TransactionNo,
     ActivityLogId,
     ActivityType,
-    ActivityQty,
-    ActivityBarcode,
     CreatedOn,
     UserName,
     UserId,
@@ -759,13 +669,6 @@ FROM ActivityRows;";
             string activityTypeExpression = ColumnExists(tableName, "ActivityType")
                 ? "CAST(ActivityType AS nvarchar(50))"
                 : "CAST(NULL AS nvarchar(50))";
-            string qtyExpression = ColumnExists(tableName, "Qty")
-                ? "CAST(Qty AS decimal(18,4))"
-                : "CAST(NULL AS decimal(18,4))";
-            string barcodeExpression = ColumnExists(tableName, "Barcode")
-                ? "CAST(Barcode AS nvarchar(100))"
-                : "CAST(NULL AS nvarchar(100))";
-
             string partyNameExpression = ColumnExists(tableName, "PartyName")
                 ? "CAST(PartyName AS nvarchar(250))"
                 : "CAST(NULL AS nvarchar(250))";
@@ -783,8 +686,6 @@ UNION ALL
         CAST(TransactionNo AS bigint) AS TransactionNo,
         CAST(ActivityLogId AS int) AS ActivityLogId,
         " + activityTypeExpression + @" AS ActivityType,
-        " + qtyExpression + @" AS ActivityQty,
-        " + barcodeExpression + @" AS ActivityBarcode,
         CreatedOn,
         CAST(UserName AS nvarchar(150)) AS UserName,
         CAST(UserId AS int) AS UserId,
@@ -949,6 +850,9 @@ SELECT ISNULL(@Latest, CONVERT(datetime, '19000101', 112));", (SqlConnection)Dat
                 if (string.Equals(Convert.ToString(row["Action"]), "Purchase", StringComparison.OrdinalIgnoreCase) &&
                     ToLong(row, "TransactionNo") == ToLong(purchaseRow, "TransactionNo") &&
                     ToLong(row, "SlNo") == ToLong(purchaseRow, "SlNo") &&
+                    ToLong(row, "CompanyId") == ToLong(purchaseRow, "CompanyId") &&
+                    ToLong(row, "BranchId") == ToLong(purchaseRow, "BranchId") &&
+                    ToLong(row, "FinYearId") == ToLong(purchaseRow, "FinYearId") &&
                     ToLong(row, "ItemId") == ToLong(purchaseRow, "ItemId"))
                 {
                     return row;
@@ -967,21 +871,10 @@ SELECT ISNULL(@Latest, CONVERT(datetime, '19000101', 112));", (SqlConnection)Dat
                     continue;
                 }
 
-                bool sourceHasActivityLog = ToLong(source, "ActivityLogId") > 0;
-                bool shouldPreferActivityLogValue =
-                    sourceHasActivityLog &&
-                    (string.Equals(column.ColumnName, "CreatedOn", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(column.ColumnName, "UserName", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(column.ColumnName, "UserId", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(column.ColumnName, "CounterName", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(column.ColumnName, "CounterId", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(column.ColumnName, "CounterSessionId", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(column.ColumnName, "ActivityLogId", StringComparison.OrdinalIgnoreCase));
-
                 bool targetBlank = target[column.ColumnName] == DBNull.Value ||
                                    string.IsNullOrWhiteSpace(Convert.ToString(target[column.ColumnName])) ||
                                    IsZeroNumber(target[column.ColumnName]);
-                if (shouldPreferActivityLogValue || targetBlank)
+                if (targetBlank)
                 {
                     target[column.ColumnName] = source[column.ColumnName];
                 }
@@ -998,8 +891,6 @@ SELECT ISNULL(@Latest, CONVERT(datetime, '19000101', 112));", (SqlConnection)Dat
             EnsureColumn(table, "CounterSessionId", typeof(long));
             EnsureColumn(table, "ActivityLogId", typeof(int));
             EnsureColumn(table, "ActivityType", typeof(string));
-            EnsureColumn(table, "ActivityQty", typeof(decimal));
-            EnsureColumn(table, "ActivityBarcode", typeof(string));
             EnsureColumn(table, "PartyName", typeof(string));
         }
 
@@ -1018,8 +909,6 @@ SELECT ISNULL(@Latest, CONVERT(datetime, '19000101', 112));", (SqlConnection)Dat
             table.Columns.Add("TransactionNo", typeof(long));
             table.Columns.Add("ActivityLogId", typeof(int));
             table.Columns.Add("ActivityType", typeof(string));
-            table.Columns.Add("ActivityQty", typeof(decimal));
-            table.Columns.Add("ActivityBarcode", typeof(string));
             table.Columns.Add("CreatedOn", typeof(DateTime));
             table.Columns.Add("UserName", typeof(string));
             table.Columns.Add("UserId", typeof(int));
@@ -1204,7 +1093,7 @@ WHERE PurchaseNo = @TransNo
                 }
             }
 
-            return latestMatch;
+            return activityLogId > 0 ? null : latestMatch;
         }
 
         private static void CopyIfColumnExists(DataRow target, DataRow source, string columnName)
@@ -1309,81 +1198,63 @@ WHERE PurchaseNo = @TransNo
 
         private void ApplyStableStockTimeline(DataTable table)
         {
-            if (table == null ||
-                table.Rows.Count == 0 ||
-                !table.Columns.Contains("ItemId"))
+            if (table.Rows.Count == 0 || !table.Columns.Contains("ItemId"))
             {
                 return;
             }
 
             EnsureColumn(table, "Stock", typeof(decimal));
             EnsureColumn(table, "Available", typeof(decimal));
+            EnsureColumn(table, "CurrentStock", typeof(decimal));
 
-            Dictionary<string, decimal> runningStockByItem = new Dictionary<string, decimal>();
-            List<DataRow> rows = new List<DataRow>();
-            foreach (DataRow row in table.Rows)
+            var runningStock = new Dictionary<string, decimal>();
+            var baseStock = new Dictionary<string, DataRow>();
+            var packing = new Dictionary<string, decimal>();
+            foreach (DataRow snapshot in GetCurrentStockSnapshots().Rows)
             {
-                rows.Add(row);
+                string key = BuildStockTimelineKey(snapshot);
+                packing[key + "|" + ToLong(snapshot, "UnitId")] = ToDecimal(snapshot, "Packing");
+                if (Convert.ToBoolean(snapshot["IsBaseUnit"]))
+                {
+                    runningStock[key] = ToDecimal(snapshot, "Stock");
+                    baseStock[key] = snapshot;
+                }
             }
 
-            rows.Sort(CompareRowsByLedgerOrder);
-
-            foreach (DataRow row in rows)
+            foreach (DataRow row in table.Rows)
             {
-                long itemId = ToLong(row, "ItemId");
-                if (itemId <= 0)
+                string key = BuildStockTimelineKey(row);
+                DataRow snapshot;
+                if (!baseStock.TryGetValue(key, out snapshot))
                 {
+                    row["Stock"] = DBNull.Value;
+                    row["Available"] = DBNull.Value;
                     continue;
                 }
 
-                string key = BuildStockTimelineKey(row);
-                decimal runningStock;
-                runningStockByItem.TryGetValue(key, out runningStock);
+                row["CurrentStock"] = snapshot["Stock"];
+                decimal balance = runningStock[key];
+                decimal unitPacking;
+                if (ToLong(row, "UnitId") == 0 ||
+                    !packing.TryGetValue(key + "|" + ToLong(row, "UnitId"), out unitPacking) || unitPacking <= 0m)
+                {
+                    unitPacking = 1m;
+                }
 
-                runningStock += GetSignedMovement(row);
-                runningStockByItem[key] = runningStock;
-
-                row["Stock"] = runningStock;
-                row["Available"] = runningStock - ToDecimal(row, "Hold");
+                row["Stock"] = balance;
+                row["Available"] = balance - ToDecimal(snapshot, "OrderedStock");
+                runningStock[key] = balance - ToDecimal(row, "QtyDifference") * unitPacking;
             }
-        }
-
-        private static int CompareRowsByLedgerOrder(DataRow left, DataRow right)
-        {
-            int dateCompare = ToDateTime(left, "CreatedOn").CompareTo(ToDateTime(right, "CreatedOn"));
-            if (dateCompare != 0)
-            {
-                return dateCompare;
-            }
-
-            int logCompare = ToLong(left, "ActivityLogId").CompareTo(ToLong(right, "ActivityLogId"));
-            if (logCompare != 0)
-            {
-                return logCompare;
-            }
-
-            int transactionCompare = ToLong(left, "TransactionNo").CompareTo(ToLong(right, "TransactionNo"));
-            if (transactionCompare != 0)
-            {
-                return transactionCompare;
-            }
-
-            return ToLong(left, "SlNo").CompareTo(ToLong(right, "SlNo"));
         }
 
         private static string BuildStockTimelineKey(DataRow row)
         {
-            return ToLong(row, "ItemId") + "|" + ToLong(row, "BranchId");
+            return ToLong(row, "CompanyId") + "|" + ToLong(row, "BranchId") + "|" + ToLong(row, "ItemId");
         }
+
         private DataTable GetCurrentStockSnapshots()
         {
             DataTable result = new DataTable();
-            result.Columns.Add("ItemId", typeof(long));
-            result.Columns.Add("UnitId", typeof(long));
-            result.Columns.Add("BranchId", typeof(long));
-            result.Columns.Add("Stock", typeof(decimal));
-            result.Columns.Add("Hold", typeof(decimal));
-
             try
             {
                 if (DataConnection.State != ConnectionState.Open)
@@ -1391,53 +1262,20 @@ WHERE PurchaseNo = @TransNo
                     DataConnection.Open();
                 }
 
-                if (!TableExists("PriceSettings"))
-                {
-                    return result;
-                }
-
-                string companyFilter = ColumnExists("PriceSettings", "CompanyId")
-                    ? "AND (@CompanyId = 0 OR ISNULL(ps.CompanyId, 0) = @CompanyId)"
-                    : string.Empty;
-                string branchColumn = ColumnExists("PriceSettings", "BranchId") ? "ps.BranchId" : "0";
-                string branchFilter = ColumnExists("PriceSettings", "BranchId")
-                    ? "AND (@BranchId = 0 OR ISNULL(ps.BranchId, 0) = @BranchId)"
-                    : string.Empty;
-                string unitColumn = ColumnExists("PriceSettings", "UnitId") ? "ps.UnitId" : "0";
-
-                string identityOrder = ColumnExists("PriceSettings", "PriceSettingsId")
-                    ? "ps.PriceSettingsId DESC"
-                    : (ColumnExists("PriceSettings", "Id") ? "ps.Id DESC" : "ps.ItemId");
-
                 using (SqlCommand cmd = new SqlCommand(@"
-SELECT
-    CAST(ps.ItemId AS bigint) AS ItemId,
-    CAST(" + unitColumn + @" AS bigint) AS UnitId,
-    CAST(" + branchColumn + @" AS bigint) AS BranchId,
-    CAST(ISNULL(ps.Stock, 0) AS decimal(18,4)) AS Stock,
-    CAST(ISNULL(hold.HoldQty, 0) AS decimal(18,4)) AS Hold
+SELECT ps.CompanyId, ps.BranchId, ps.ItemId, ps.UnitId,
+       CAST(ps.Stock AS decimal(18,4)) AS Stock,
+       CAST(ISNULL(ps.OrderedStock, 0) AS decimal(18,4)) AS OrderedStock,
+       CAST(ISNULL(ps.Packing, 1) AS decimal(18,4)) AS Packing,
+       CAST(CASE WHEN ps.UnitId = im.BaseUnitId THEN 1 ELSE 0 END AS bit) AS IsBaseUnit
 FROM dbo.PriceSettings ps
-OUTER APPLY
-(
-    SELECT SUM(ISNULL(sd.Qty, 0)) AS HoldQty
-    FROM dbo.SMaster sm
-    INNER JOIN dbo.SDetails sd ON sd.BillNo = sm.BillNo
-    WHERE ISNULL(sm.Status, N'') = N'Hold'
-      AND ISNULL(sm.CancelFlag, 0) = 0
-      AND sd.ItemId = ps.ItemId
-      AND (@CompanyId = 0 OR ISNULL(sm.CompanyId, 0) = @CompanyId)
-      AND (@BranchId = 0 OR ISNULL(sm.BranchId, 0) = @BranchId)
-      AND (@FinYearId = 0 OR ISNULL(sm.FinYearId, 0) = @FinYearId)
-) hold
-WHERE ps.ItemId IS NOT NULL
-  " + companyFilter + @"
-  " + branchFilter + @"
-ORDER BY ps.ItemId, " + branchColumn + @", " + unitColumn + @", " + identityOrder + @";", (SqlConnection)DataConnection))
+INNER JOIN dbo.ItemMaster im ON im.ItemId = ps.ItemId
+WHERE (@CompanyId = 0 OR ps.CompanyId = @CompanyId)
+  AND (@BranchId = 0 OR ps.BranchId = @BranchId);", (SqlConnection)DataConnection))
                 using (SqlDataAdapter adapter = new SqlDataAdapter(cmd))
                 {
                     cmd.Parameters.AddWithValue("@CompanyId", SessionContext.CompanyId);
                     cmd.Parameters.AddWithValue("@BranchId", SessionContext.BranchId);
-                    cmd.Parameters.AddWithValue("@FinYearId", SessionContext.FinYearId);
                     adapter.Fill(result);
                 }
             }
@@ -1452,7 +1290,6 @@ ORDER BY ps.ItemId, " + branchColumn + @", " + unitColumn + @", " + identityOrde
                     DataConnection.Close();
                 }
             }
-
             return result;
         }
 
@@ -1464,143 +1301,6 @@ ORDER BY ps.ItemId, " + branchColumn + @", " + unitColumn + @", " + identityOrde
                 cmd.Parameters.AddWithValue("@ColumnName", columnName);
                 return Convert.ToInt32(cmd.ExecuteScalar()) == 1;
             }
-        }
-
-        private static bool TryGetCurrentStock(DataTable currentStock, long itemId, long unitId, long branchId, out decimal stock, out decimal hold)
-        {
-            stock = 0m;
-            hold = 0m;
-            DataRow fallback = null;
-            DataRow itemUnitFallback = null;
-
-            foreach (DataRow row in currentStock.Rows)
-            {
-                if (ToLong(row, "ItemId") != itemId)
-                {
-                    continue;
-                }
-
-                if (fallback == null)
-                {
-                    fallback = row;
-                }
-
-                bool exactUnit = unitId <= 0 || ToLong(row, "UnitId") == unitId;
-                bool exactBranch = branchId <= 0 || ToLong(row, "BranchId") == branchId;
-                if (exactUnit && itemUnitFallback == null)
-                {
-                    itemUnitFallback = row;
-                }
-
-                bool unitMatches = exactUnit || ToLong(row, "UnitId") == 0;
-                bool branchMatches = exactBranch || ToLong(row, "BranchId") == 0;
-                if (unitMatches && branchMatches)
-                {
-                    stock = ToDecimal(row, "Stock");
-                    hold = ToDecimal(row, "Hold");
-                    return true;
-                }
-            }
-
-            if (itemUnitFallback != null)
-            {
-                stock = ToDecimal(itemUnitFallback, "Stock");
-                hold = ToDecimal(itemUnitFallback, "Hold");
-                return true;
-            }
-
-            if (fallback != null)
-            {
-                stock = ToDecimal(fallback, "Stock");
-                hold = ToDecimal(fallback, "Hold");
-                return true;
-            }
-
-            return false;
-        }
-
-        private static decimal GetNewerMovementTotal(DataTable table, DataRow currentRow, long itemId, long unitId, long branchId)
-        {
-            decimal total = 0m;
-            DateTime currentCreatedOn = ToDateTime(currentRow, "CreatedOn");
-            long currentActivityLogId = ToLong(currentRow, "ActivityLogId");
-            long currentTransactionNo = ToLong(currentRow, "TransactionNo");
-            long currentSlNo = ToLong(currentRow, "SlNo");
-
-            foreach (DataRow row in table.Rows)
-            {
-                if (ReferenceEquals(row, currentRow) ||
-                    ToLong(row, "ItemId") != itemId ||
-                    (unitId > 0 && ToLong(row, "UnitId") != unitId) ||
-                    (branchId > 0 && ToLong(row, "BranchId") != branchId))
-                {
-                    continue;
-                }
-
-                if (IsRowNewer(row, currentCreatedOn, currentActivityLogId, currentTransactionNo, currentSlNo))
-                {
-                    total += GetSignedMovement(row);
-                }
-            }
-
-            return total;
-        }
-
-        private static decimal GetSignedMovement(DataRow row)
-        {
-            decimal stockIn = ToDecimal(row, "StockIn");
-            decimal stockOut = ToDecimal(row, "StockOut");
-            if (stockIn != 0m || stockOut != 0m)
-            {
-                return stockIn - stockOut;
-            }
-
-            decimal qtyDifference = ToDecimal(row, "QtyDifference");
-            if (qtyDifference != 0m)
-            {
-                return qtyDifference;
-            }
-
-            decimal movementQty = ToDecimal(row, "MovementQty");
-            if (movementQty != 0m)
-            {
-                return movementQty;
-            }
-
-            decimal qty = ToDecimal(row, "Qty");
-            string action = row.Table.Columns.Contains("Action") ? Convert.ToString(row["Action"]) : string.Empty;
-            if (string.Equals(action, "Sales", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(action, "Purchase Return", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(action, "Stock OUT", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(action, "Stock Out", StringComparison.OrdinalIgnoreCase))
-            {
-                return 0m - qty;
-            }
-
-            return qty;
-        }
-
-        private static bool IsRowNewer(DataRow row, DateTime createdOn, long activityLogId, long transactionNo, long slNo)
-        {
-            DateTime rowCreatedOn = ToDateTime(row, "CreatedOn");
-            if (rowCreatedOn != createdOn)
-            {
-                return rowCreatedOn > createdOn;
-            }
-
-            long rowActivityLogId = ToLong(row, "ActivityLogId");
-            if (rowActivityLogId != activityLogId)
-            {
-                return rowActivityLogId > activityLogId;
-            }
-
-            long rowTransactionNo = ToLong(row, "TransactionNo");
-            if (rowTransactionNo != transactionNo)
-            {
-                return rowTransactionNo > transactionNo;
-            }
-
-            return ToLong(row, "SlNo") > slNo;
         }
 
         private static decimal ToDecimal(DataRow row, string columnName)

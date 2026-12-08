@@ -382,6 +382,12 @@
     </Compile>
     <Compile Include="Reports\FinancialReports\FinancialReportGrid.cs" />
     <Compile Include="Reports\FinancialReports\ActivityReportText.cs" />
+    <Compile Include="Reports\FinancialReports\frmgrneralreceiptreport.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Reports\FinancialReports\frmgrneralpaymentreport.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Reports\FinancialReports\frmactivityreport.cs">
       <SubType>Form</SubType>
     </Compile>

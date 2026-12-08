@@ -134,6 +134,8 @@ namespace Repository
         public static string _POS_VendorLedger = "POS_VendorLedger";
         public static string _VendorOutstandingReport = "_VendorOutstandingReport";
         public static string _VendorPaymentReport = "_VendorPaymentReport";
+        public const string POS_GeneralPaymentReport = "dbo.POS_GeneralPaymentReport";
+        public const string POS_GeneralReceiptReport = "dbo.POS_GeneralReceiptReport";
         public static string _POS_GetSmartReorderSuggestions = "_POS_GetSmartReorderSuggestions";
         public static string _POS_CalculateReorderStats = "_POS_CalculateReorderStats";
         public static string POS_GetGeneralVoucherHistory = "POS_GetGeneralVoucherHistory";

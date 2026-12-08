@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace ModelClass.Report
 {
@@ -18,11 +19,22 @@ namespace ModelClass.Report
         public string Remark { get; set; }
         public string Status { get; set; }
         public string PaymentReference { get; set; }
+        public List<VendorPaymentReportDetail> PaymentDetails { get; set; } = new List<VendorPaymentReportDetail>();
 
         public string DocumentNo
         {
             get { return VoucherId > 0 ? "VP-" + VoucherId : (PurchaseNo > 0 ? PurchaseNo.ToString() : string.Empty); }
         }
+    }
+
+    public class VendorPaymentReportDetail
+    {
+        public string BillNo { get; set; }
+        public DateTime? BillDate { get; set; }
+        public decimal BillAmount { get; set; }
+        public decimal PreviouslyPaid { get; set; }
+        public decimal PaymentAmount { get; set; }
+        public decimal BalanceAmount { get; set; }
     }
 
     public class VendorPaymentReportFilter

@@ -12,6 +12,7 @@ using Infragistics.Win.UltraWinGrid;
 using ModelClass;
 using ModelClass.Accounts;
 using ModelClass.Master;
+using ModelClass.Report;
 using PosBranch_Win.DialogBox;
 using PosBranch_Win.Transaction;
 using Repository;
@@ -101,6 +102,69 @@ namespace PosBranch_Win.Accounts
                     System.Diagnostics.Debug.WriteLine($"Error loading payment #{voucherId}: {ex.Message}");
                 }
             };
+        }
+
+        internal static FrmPayment ForVendorBill(VendorOutstandingReportRow bill)
+        {
+            var form = new FrmPayment();
+            form.Load += (sender, e) => form.LoadBillFromReport(bill);
+            return form;
+        }
+
+        internal void LoadBillFromReport(VendorOutstandingReportRow bill)
+        {
+            string billNo = bill.PurchaseNo.ToString();
+            if (currentPaymentMasterId == 0 && currentVendorLedgerId == bill.LedgerID && ultraGrid1.Rows.Count == 1 &&
+                string.Equals(Convert.ToString(ultraGrid1.Rows[0].Cells["BillNo"].Value), billNo, StringComparison.Ordinal) &&
+                SafeToDateTime(ultraGrid1.Rows[0].Cells["BillDate"].Value).Date == bill.Date.Date)
+                return;
+
+            using (DataTable invoices = paymentRepo.GetAllInvoices(bill.LedgerID))
+            using (DataTable normalized = NormalizeInvoiceTable(invoices))
+            {
+                var matches = normalized.AsEnumerable()
+                    .Where(row => long.TryParse(row.Field<string>("BillNo"), out long number) && number == bill.PurchaseNo)
+                    .ToList();
+                string reference = bill.Reference?.Trim();
+                if (matches.Count != 1 || (!string.IsNullOrEmpty(reference) &&
+                    !string.Equals(matches[0].Field<string>("InvoiceNo")?.Trim(), reference, StringComparison.OrdinalIgnoreCase)))
+                {
+                    MessageBox.Show(this, "The selected purchase bill could not be uniquely matched in the current branch.",
+                        "Vendor Payment", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                ClearForm();
+                if (matches[0].Field<decimal>("Balance") <= 0)
+                    radioBtnAllDocument.Checked = true;
+                BindVendorInfo(bill.LedgerID, bill.Company);
+                var selectedInvoice = normalized.Clone();
+                selectedInvoice.ImportRow(matches[0]);
+                if (bill.Date != DateTime.MinValue)
+                    selectedInvoice.Rows[0]["BillDate"] = bill.Date;
+
+                ultraGrid1.DataSource = selectedInvoice;
+                ConfigureGridColumns();
+                if (ultraGrid1.Rows.Count > 0)
+                {
+                    ultraGrid1.ActiveRow = ultraGrid1.Rows[0];
+                    ultraGrid1.Rows[0].Selected = true;
+                }
+                UpdateRemainingAmount();
+            }
+        }
+
+        internal static FrmPayment ForPaymentMaster(int paymentMasterId)
+        {
+            var form = new FrmPayment();
+            form.Load += (sender, e) => form.LoadReportPayment(paymentMasterId);
+            return form;
+        }
+
+        internal void LoadReportPayment(int paymentMasterId)
+        {
+            if (currentPaymentMasterId != paymentMasterId)
+                LoadPayment(0, paymentMasterId);
         }
 
         private void ultraPictureBox7_Click(object sender, EventArgs e)
@@ -1389,6 +1453,12 @@ namespace PosBranch_Win.Accounts
 
         public void SetVendorInfo(int ledgerId, string vendorName)
         {
+            BindVendorInfo(ledgerId, vendorName);
+            LoadVendorInvoices();
+        }
+
+        private void BindVendorInfo(int ledgerId, string vendorName)
+        {
             // Ensure repository is initialized
             if (paymentRepo == null)
                 paymentRepo = new VendorPaymentRepository();
@@ -1409,8 +1479,6 @@ namespace PosBranch_Win.Accounts
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
                 txtOutstanding.Text = "0.00";
             }
-
-            LoadVendorInvoices();
         }
 
         public void SetPaymentAmount(double amount)
@@ -2352,76 +2420,87 @@ namespace PosBranch_Win.Accounts
             }
         }
 
-        private void LoadPayment(long voucherId)
+        private void LoadPayment(long voucherId, int? paymentMasterId = null)
         {
             try
             {
-                DataSet ds = paymentRepo.GetPaymentDataByVoucherId(voucherId, currentBranchId);
-                if (ds == null || ds.Tables.Count == 0 || ds.Tables[0].Rows.Count == 0) return;
-
-                isAdjusting = true;
-                DataRow master = ds.Tables[0].Rows[0];
-
-                currentPaymentMasterId = master.Table.Columns.Contains("Id") && master["Id"] != DBNull.Value
-                    ? Convert.ToInt32(master["Id"])
-                    : 0;
-                txtPurchaseNo.Text = master["VoucherId"].ToString();
-                currentVendorLedgerId = Convert.ToInt32(master["VendorLedgerId"]);
-                textBox4.Text = currentVendorLedgerId.ToString();
-                ultraTextEditor2.Value = PaymentStatusActive;
-                
-                // Get vendor name from the 3rd table if available (Vendor Info / Balance)
-                if (ds.Tables.Count > 2 && ds.Tables[2].Rows.Count > 0)
+                using (DataSet ds = paymentMasterId.HasValue
+                    ? paymentRepo.GetPaymentDataByMasterId(paymentMasterId.Value, currentCompanyId, currentBranchId)
+                    : paymentRepo.GetPaymentDataByVoucherId(voucherId, currentBranchId))
                 {
-                    txtVendorName.Text = ds.Tables[2].Rows[0]["LedgerName"]?.ToString() ?? "";
-                    txtOutstanding.Text = ds.Tables[2].Rows[0][1]?.ToString() ?? "0.00";
-                }
-                else
-                {
-                    // Fallback to searching vendor name
-                    var vendorList = ObjDrop.VendorDDL().List;
-                    var vendor = vendorList.FirstOrDefault(v => v.LedgerID == currentVendorLedgerId);
-                    if (vendor != null) txtVendorName.Text = vendor.LedgerName;
-                }
-
-                textBox1.Text = master["PaymentAmount"]?.ToString() ?? "0.00";
-                totalPaymentAmount = SafeToDecimal(master["PaymentAmount"]);
-                
-                if (master["PaymentMethodLedgerId"] != DBNull.Value)
-                    CmboPayment.Value = master["PaymentMethodLedgerId"];
-                
-                if (master["VoucherDate"] != DBNull.Value)
-                    dtpPurchaseDate.Value = Convert.ToDateTime(master["VoucherDate"]);
-
-                textBox2.Text = "";
-                richTextBox2.Text = master["Narration"]?.ToString() ?? "";
-
-                // Populate Grid
-                DataTable dtGrid = CreateEmptyInvoiceTable();
-                if (ds.Tables.Count > 1)
-                {
-                    foreach (DataRow dr in ds.Tables[1].Rows)
+                    if (ds == null || ds.Tables.Count == 0 || ds.Tables[0].Rows.Count == 0)
                     {
-                        DataRow newRow = dtGrid.NewRow();
-                        newRow["BillNo"] = dr["BillNo"]?.ToString();
-                        newRow["InvoiceNo"] = dr.Table.Columns.Contains("InvoiceNo") ? dr["InvoiceNo"]?.ToString() : dr["BillNo"]?.ToString();
-                        newRow["InvoiceAmount"] = SafeToDecimal(dr["BillAmount"]);
-                        newRow["PayedAmount"] = SafeToDecimal(dr["PayedAmount"]);
-                        newRow["ReturnedAmount"] = dr.Table.Columns.Contains("ReturnedAmount") && dr["ReturnedAmount"] != DBNull.Value ? SafeToDecimal(dr["ReturnedAmount"]) : 0m;
-                        newRow["Balance"] = SafeToDecimal(dr["BalanceAmount"]);
-                        newRow["Select"] = true;
-                        newRow["AdjustedAmount"] = SafeToDecimal(dr["PaymentAmount"]);
-                        newRow["BillDate"] = dr.Table.Columns.Contains("BillDate") && dr["BillDate"] != DBNull.Value ? SafeToDateTime(dr["BillDate"]) : DateTime.Now;
-                        dtGrid.Rows.Add(newRow);
+                        if (paymentMasterId.HasValue)
+                            MessageBox.Show(this, "This payment is no longer available in the current branch.", "Vendor Payment",
+                                MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
                     }
-                }
-                ultraGrid1.DataSource = dtGrid;
-                ConfigureGridColumns();
-                UpdateBalances();
-                UpdateRemainingAmount();
-                RefreshSummaryFooter();
 
-                isAdjusting = false;
+                    isAdjusting = true;
+                    DataRow master = ds.Tables[0].Rows[0];
+
+                    currentPaymentMasterId = master.Table.Columns.Contains("Id") && master["Id"] != DBNull.Value
+                        ? Convert.ToInt32(master["Id"])
+                        : 0;
+                    txtPurchaseNo.Text = master["VoucherId"].ToString();
+                    currentVendorLedgerId = Convert.ToInt32(master["VendorLedgerId"]);
+                    textBox4.Text = currentVendorLedgerId.ToString();
+                    ultraTextEditor2.Value = PaymentStatusActive;
+                
+                    // Get vendor name from the 3rd table if available (Vendor Info / Balance)
+                    if (ds.Tables.Count > 2 && ds.Tables[2].Rows.Count > 0)
+                    {
+                        txtVendorName.Text = ds.Tables[2].Rows[0]["LedgerName"]?.ToString() ?? "";
+                        txtOutstanding.Text = ds.Tables[2].Rows[0][1]?.ToString() ?? "0.00";
+                    }
+                    else
+                    {
+                        // Fallback to searching vendor name
+                        var vendorList = ObjDrop.VendorDDL().List;
+                        var vendor = vendorList.FirstOrDefault(v => v.LedgerID == currentVendorLedgerId);
+                        if (vendor != null) txtVendorName.Text = vendor.LedgerName;
+                    }
+
+                    textBox1.Text = master["PaymentAmount"]?.ToString() ?? "0.00";
+                    totalPaymentAmount = SafeToDecimal(master["PaymentAmount"]);
+                
+                    if (master["PaymentMethodLedgerId"] != DBNull.Value)
+                        CmboPayment.Value = master["PaymentMethodLedgerId"];
+                
+                    if (master["VoucherDate"] != DBNull.Value)
+                        dtpPurchaseDate.Value = Convert.ToDateTime(master["VoucherDate"]);
+
+                    textBox2.Text = "";
+                    richTextBox2.Text = master["Narration"]?.ToString() ?? "";
+
+                    // Populate Grid
+                    DataTable dtGrid = CreateEmptyInvoiceTable();
+                    if (ds.Tables.Count > 1)
+                    {
+                        foreach (DataRow dr in ds.Tables[1].Rows)
+                        {
+                            DataRow newRow = dtGrid.NewRow();
+                            newRow["BillNo"] = dr["BillNo"]?.ToString();
+                            newRow["InvoiceNo"] = dr.Table.Columns.Contains("InvoiceNo") ? dr["InvoiceNo"]?.ToString() : dr["BillNo"]?.ToString();
+                            newRow["InvoiceAmount"] = SafeToDecimal(dr["BillAmount"]);
+                            newRow["PayedAmount"] = SafeToDecimal(dr["PayedAmount"]);
+                            newRow["ReturnedAmount"] = dr.Table.Columns.Contains("ReturnedAmount") && dr["ReturnedAmount"] != DBNull.Value ? SafeToDecimal(dr["ReturnedAmount"]) : 0m;
+                            newRow["Balance"] = SafeToDecimal(dr["BalanceAmount"]);
+                            newRow["Select"] = true;
+                            newRow["AdjustedAmount"] = SafeToDecimal(dr["PaymentAmount"]);
+                            newRow["BillDate"] = dr.Table.Columns.Contains("BillDate") && dr["BillDate"] != DBNull.Value ? SafeToDateTime(dr["BillDate"]) : DateTime.Now;
+                            dtGrid.Rows.Add(newRow);
+                        }
+                    }
+                    ultraGrid1.DataSource = dtGrid;
+                    ConfigureGridColumns();
+                    if (!paymentMasterId.HasValue)
+                        UpdateBalances();
+                    UpdateRemainingAmount();
+                    RefreshSummaryFooter();
+
+                    isAdjusting = false;
+                }
             }
             catch (Exception ex)
             {

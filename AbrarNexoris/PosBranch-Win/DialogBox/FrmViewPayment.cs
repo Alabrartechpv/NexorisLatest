@@ -11,6 +11,7 @@ using Infragistics.Win.UltraWinGrid;
 using Repository.Accounts;
 using System.Data.SqlClient; // Added for SqlConnection and SqlCommand
 using ModelClass;
+using ModelClass.Report;
 
 namespace PosBranch_Win.DialogBox
 {
@@ -20,6 +21,8 @@ namespace PosBranch_Win.DialogBox
         private string billNo;
         private decimal originalBillAmount;
         private VendorPaymentRepository paymentRepo;
+        private VendorOutstandingReportRow reportBill;
+        private VendorBillPaymentDetail selectedReportDetail;
 
         public FrmViewPayment()
         {
@@ -41,6 +44,14 @@ namespace PosBranch_Win.DialogBox
             this.originalBillAmount = originalBillAmount;
         }
 
+        internal FrmViewPayment(VendorOutstandingReportRow bill, VendorBillPaymentDetail selectedDetail) : this()
+        {
+            reportBill = bill;
+            selectedReportDetail = selectedDetail;
+            billNo = bill.PurchaseNo.ToString();
+            lblBillNo.Text = billNo;
+        }
+
         public void SetOriginalBillAmount(decimal amount)
         {
             this.originalBillAmount = amount;
@@ -49,7 +60,40 @@ namespace PosBranch_Win.DialogBox
         private void FrmViewPayment_Load(object sender, EventArgs e)
         {
             this.Text = $"Payment History - Bill #{billNo}";
-            LoadPaymentHistory();
+            if (reportBill == null)
+                LoadPaymentHistory();
+            else
+                LoadReportHistory();
+        }
+
+        private void LoadReportHistory()
+        {
+            var history = new DataTable();
+            history.Columns.Add("BillNo", typeof(long));
+            history.Columns.Add("BillDate", typeof(DateTime));
+            history.Columns.Add("VoucherNo", typeof(string));
+            history.Columns.Add("Type", typeof(string));
+            history.Columns.Add("InvoiceAmount", typeof(decimal));
+            history.Columns.Add("PaymentAmount", typeof(decimal));
+            history.Columns.Add("BalanceAmount", typeof(decimal));
+            history.Columns.Add("Remarks", typeof(string));
+
+            foreach (var detail in reportBill.PaymentDetails)
+            {
+                history.Rows.Add(reportBill.PurchaseNo, detail.PaymentDate, detail.VoucherNo, detail.PaymentMode,
+                    detail.BillAmount, detail.PaymentAmount, detail.BalanceAmount, detail.Remarks);
+            }
+
+            ultraGrid1.DataSource = history;
+            ConfigureGridColumns();
+            int selectedIndex = reportBill.PaymentDetails.IndexOf(selectedReportDetail);
+            if (selectedIndex >= 0 && selectedIndex < ultraGrid1.Rows.Count)
+            {
+                ultraGrid1.ActiveRow = ultraGrid1.Rows[selectedIndex];
+                ultraGrid1.Rows[selectedIndex].Selected = true;
+            }
+
+            Text = $"Payment History - {reportBill.DocNo} - Total: {reportBill.PaymentDetails.Sum(detail => detail.PaymentAmount):N2}";
         }
 
         private void LoadPaymentHistory()

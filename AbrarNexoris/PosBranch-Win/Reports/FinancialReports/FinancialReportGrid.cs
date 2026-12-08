@@ -230,6 +230,23 @@ namespace PosBranch_Win.Reports.FinancialReports
             editor.ButtonStyle = UIElementButtonStyle.Office2003ToolbarButton;
         }
 
+        internal static void StyleDetailBand(UltraGridBand band, string caption)
+        {
+            band.HeaderVisible = true;
+            band.Header.Caption = caption;
+            band.Header.Appearance.BackColor = Color.FromArgb(41, 128, 185);
+            band.Header.Appearance.ForeColor = Color.White;
+            band.Header.Appearance.FontData.Bold = DefaultableBoolean.True;
+            band.Override.AllowAddNew = AllowAddNew.No;
+            band.Override.AllowDelete = DefaultableBoolean.False;
+            band.Override.AllowUpdate = DefaultableBoolean.False;
+            band.Override.RowSelectors = DefaultableBoolean.False;
+            band.Override.HeaderAppearance.BackColor = Color.FromArgb(70, 130, 180);
+            band.Override.HeaderAppearance.ForeColor = Color.White;
+            band.Override.HeaderAppearance.FontData.Bold = DefaultableBoolean.True;
+            band.Override.RowAlternateAppearance.BackColor = Color.FromArgb(246, 250, 255);
+        }
+
         internal void ConfigureGridColumn(UltraGridBand band, string key, string header, int width, string format, HAlign align, int visiblePosition)
         {
             if (!band.Columns.Exists(key))

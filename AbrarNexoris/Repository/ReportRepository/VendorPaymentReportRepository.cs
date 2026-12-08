@@ -68,6 +68,29 @@ namespace Repository.ReportRepository
                             });
                         }
                     }
+                    if (rows.Count > 0)
+                    {
+                        cmd.CommandType = CommandType.Text;
+                        cmd.CommandText = @"
+                            SELECT m.Id AS PaymentMasterId, m.PaymentAmount AS VoucherAmount,
+                                   d.PaymentMasterId AS DetailMasterId, d.BillNo, d.BillDate,
+                                   d.BillAmount, d.PayedAmount, d.PaymentAmount, d.BalanceAmount
+                            FROM dbo.VendorPaymentMaster m
+                            LEFT JOIN dbo.VendorPaymentDetails d ON d.PaymentMasterId = m.Id
+                                AND ISNULL(d.CancelFlag, 0) = 0
+                            WHERE ISNULL(m.CancelFlag, 0) = 0
+                                AND (@CompanyId = 0 OR m.CompanyId = @CompanyId)
+                                AND (@BranchId = 0 OR m.BranchId = @BranchId)
+                                AND CAST(ISNULL(m.VoucherDate, GETDATE()) AS date) BETWEEN @FromDate AND @ToDate
+                                AND (@VendorLedgerId = 0 OR m.VendorLedgerId = @VendorLedgerId)
+                            ORDER BY d.BillDate, d.BillNo";
+                        using (var adapter = new SqlDataAdapter(cmd))
+                        using (var details = new DataTable())
+                        {
+                            adapter.Fill(details);
+                            rows = GroupPaymentRows(rows, details);
+                        }
+                    }
                 }
             }
             finally
@@ -77,6 +100,45 @@ namespace Repository.ReportRepository
             }
 
             return rows;
+        }
+
+        private static List<VendorPaymentReportRow> GroupPaymentRows(List<VendorPaymentReportRow> rows, DataTable details)
+        {
+            var detailsByPayment = details.Rows.Cast<DataRow>().ToLookup(row => ToInt(row, "PaymentMasterId"));
+            var payments = new List<VendorPaymentReportRow>();
+            foreach (var group in rows.GroupBy(row => row.PaymentMasterId))
+            {
+                var savedRows = detailsByPayment[group.Key].ToList();
+                if (group.Key <= 0)
+                {
+                    payments.AddRange(group);
+                    continue;
+                }
+                if (savedRows.Count == 0)
+                    continue;
+
+                var header = group.First();
+                header.Balance = group.GroupBy(row => row.PurchaseNo).Sum(bill => bill.First().Balance);
+                if (group.Select(row => row.PurchaseNo).Distinct().Skip(1).Any())
+                    header.PurchaseNo = 0;
+
+                // The report rows are bill-level. Use the voucher's saved total once.
+                header.Amount = ToDecimal(savedRows[0], "VoucherAmount");
+                header.Status = header.Balance > 0m ? "Open" : "Closed";
+                header.PaymentDetails = savedRows.Where(row => !row.IsNull("DetailMasterId"))
+                    .Select(row => new VendorPaymentReportDetail
+                    {
+                        BillNo = ToString(row, "BillNo"),
+                        BillDate = row.IsNull("BillDate") ? (DateTime?)null : ToDateTime(row, "BillDate"),
+                        BillAmount = ToDecimal(row, "BillAmount"),
+                        PreviouslyPaid = ToDecimal(row, "PayedAmount"),
+                        PaymentAmount = ToDecimal(row, "PaymentAmount"),
+                        BalanceAmount = ToDecimal(row, "BalanceAmount")
+                    }).ToList();
+                payments.Add(header);
+            }
+
+            return payments;
         }
 
         private Dictionary<int, string> GetPaymodeLookup()
@@ -130,9 +192,7 @@ namespace Repository.ReportRepository
 
         private static long ToLong(DataRow row, string columnName)
         {
-            return row.Table.Columns.Contains(columnName) && row[columnName] != DBNull.Value
-                ? Convert.ToInt64(row[columnName])
-                : 0L;
+            return long.TryParse(ToString(row, columnName), out long value) ? value : 0L;
         }
 
         private static decimal ToDecimal(DataRow row, string columnName)

@@ -141,6 +141,8 @@
     <Compile Include="ReportRepository\InputGSTReportRepository.cs" />
     <Compile Include="ActivityConnectionContext.cs" />
     <Compile Include="ReportRepository\ActivityReportRepository.cs" />
+    <Compile Include="ReportRepository\GeneralPaymentReportRepository.cs" />
+    <Compile Include="ReportRepository\GeneralReceiptReportRepository.cs" />
     <Compile Include="ReportRepository\DeletionAuditReportRepository.cs" />
     <Compile Include="ReportRepository\OutputGSTReportRepository.cs" />
     <Compile Include="ReportRepository\GovtGSTReturnReportRepository.cs" />
@@ -192,6 +194,8 @@
     <None Include="Scripts\POS_ActivityCapture.sql" />
     <None Include="Scripts\POS_ActivityReportGrouping.sql" />
     <None Include="Scripts\POS_ActivityReport.sql" />
+    <None Include="Scripts\POS_GeneralPaymentReport.sql" />
+    <None Include="Scripts\POS_GeneralReceiptReport.sql" />
     <None Include="Scripts\POS_ActivityReportDetails.sql" />
     <None Include="Scripts\POS_DeletionAuditReport.sql" />
     <None Include="Scripts\POS_PurchaseInvoiceSupport.sql" />
