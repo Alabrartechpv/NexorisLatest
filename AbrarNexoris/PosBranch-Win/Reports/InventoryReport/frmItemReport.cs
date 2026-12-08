@@ -1268,7 +1268,7 @@ namespace PosBranch_Win.Reports.InventoryReport
             }
 
             ConfigureColumn(band, "SlNo", "Sl No", 55, null, HAlign.Center, 0);
-            ConfigureColumn(band, "DT", "Date", 90, "dd-MM-yyyy", HAlign.Center, 1);
+            ConfigureColumn(band, "DT", "Date & Time", 115, "dd-MM-yyyy HH:mm", HAlign.Center, 1);
             ConfigureColumn(band, "Operation", "Voucher Type", 145, null, HAlign.Left, 2);
             ConfigureColumn(band, "RefNo", "Ref / Bill No", 95, null, HAlign.Center, 3);
             ConfigureColumn(band, "Account", "Party / Ledger Account", 160, null, HAlign.Left, 4);
@@ -1279,7 +1279,7 @@ namespace PosBranch_Win.Reports.InventoryReport
             ConfigureColumn(band, "TotalQty", "Total Qty", 85, "#,##0.00", HAlign.Right, 9);
             ConfigureColumn(band, "Cost", "Cost Price", 90, "₹ #,##0.00", HAlign.Right, 10);
             ConfigureColumn(band, "UnitPrice", "Sales Price", 90, "₹ #,##0.00", HAlign.Right, 11);
-            ConfigureColumn(band, "Balance", "Stock Balance", 100, "#,##0.00", HAlign.Right, 12);
+            ConfigureColumn(band, "Balance", "Running Stock", 105, "#,##0.00", HAlign.Right, 12);
             ConfigureColumn(band, "BranchName", "Branch", 110, null, HAlign.Left, 13);
 
             ReportGridLayoutHelper.ApplySavedLayout("ItemReport", ultraGridTransactions, userHiddenColumnKeys);
@@ -1631,9 +1631,8 @@ namespace PosBranch_Win.Reports.InventoryReport
                 {
                     reportData.Transactions = reportData.Transactions
                         .OrderBy(t => string.Equals(t.Operation, "Opening Stock", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-                        .ThenBy(t => t.DT.Date)
-                        .ThenBy(t => string.Equals(t.Way, "IN", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
                         .ThenBy(t => t.DT)
+                        .ThenBy(t => string.Equals(t.Way, "IN", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
                         .ThenBy(t => t.RefId)
                         .ThenBy(t => int.TryParse(t.RefNo, out int refNum) ? refNum : int.MaxValue)
                         .ThenBy(t => t.RefNo, StringComparer.OrdinalIgnoreCase)
@@ -1664,6 +1663,10 @@ namespace PosBranch_Win.Reports.InventoryReport
 
                         t.Balance = runningBalance;
                     }
+
+                    // Display newest transactions at the top and oldest (Opening Stock) at the bottom
+                    // while preserving the chronologically calculated Running Stock on each row.
+                    reportData.Transactions.Reverse();
                 }
 
                 _activeColumnFilters.Clear();
