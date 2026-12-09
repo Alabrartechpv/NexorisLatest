@@ -1,3 +1,4 @@
+using System.Data.SqlClient;
 using ModelClass;
 using ModelClass.TransactionModels;
 using PosBranch_Win.DialogBox;
@@ -38,6 +39,67 @@ namespace PosBranch_Win.Transaction
         public FrmStockAdjustment()
         {
             InitializeComponent();
+        }
+
+        private bool activityView;
+
+        internal void LoadActivityAdjustment(int documentNo, int branchId, int finYearId)
+        {
+            activityView = true;
+            using (var repository = new BaseRepostitory())
+            using (var command = new SqlCommand(@"
+SELECT m.StockAdjustmentDate, m.Comments, l.LedgerName AS Reason,
+       d.SlNo, d.ItemId, im.Barcode, im.Description, u.UnitName,
+       d.SystemStock, d.PhysicalStock, d.QtyDifference
+FROM dbo.StockAdjustmentMaster m
+LEFT JOIN dbo.StockAdjustmentDetails d ON d.StockAdjustmentMasterId = m.Id
+    AND d.CompanyId = m.CompanyId AND d.BranchId = m.BranchId AND d.FinYearId = m.FinYearId
+LEFT JOIN dbo.ItemMaster im ON im.ItemId = d.ItemId
+LEFT JOIN dbo.UnitMaster u ON u.UnitId = d.UnitId
+LEFT JOIN dbo.LedgerMaster l ON l.LedgerId = m.LedgerId AND l.CompanyId = m.CompanyId AND l.BranchId = m.BranchId
+WHERE m.CompanyId = @CompanyId AND m.BranchId = @BranchId
+    AND m.FinYearId = @FinYearId AND m.StockAdjustmentNo = @DocumentNo
+ORDER BY d.SlNo;", (SqlConnection)repository.DataConnection))
+            using (var adapter = new SqlDataAdapter(command))
+            using (var details = new DataTable())
+            {
+                command.Parameters.Add("@CompanyId", SqlDbType.Int).Value = SessionContext.CompanyId;
+                command.Parameters.Add("@BranchId", SqlDbType.Int).Value = branchId;
+                command.Parameters.Add("@FinYearId", SqlDbType.Int).Value = finYearId;
+                command.Parameters.Add("@DocumentNo", SqlDbType.Int).Value = documentNo;
+                adapter.Fill(details);
+                if (details.Rows.Count == 0)
+                    throw new InvalidOperationException("The stock adjustment could not be found.");
+
+                DataRow header = details.Rows[0];
+                txt_Adjno.Text = documentNo.ToString();
+                dateTimePicker1.Value = Convert.ToDateTime(header["StockAdjustmentDate"]);
+                txtb_reason.Text = Convert.ToString(header["Reason"]);
+                txteditor_remark.Text = Convert.ToString(header["Comments"]);
+
+                var lines = stockAdjustmentTable.Clone();
+                foreach (string column in new[] { "Qty On Hand", "Adjustment Qty", "New Balance", "Qty Difference" })
+                    lines.Columns[column].DataType = typeof(decimal);
+                foreach (DataRow line in details.Rows)
+                {
+                    if (line.IsNull("ItemId"))
+                        continue;
+
+                    lines.Rows.Add(line["SlNo"], line["Barcode"], line["ItemId"], line["Description"], line["UnitName"],
+                        line["SystemStock"], line["QtyDifference"], line["PhysicalStock"], line["QtyDifference"], DBNull.Value);
+                }
+
+                stockAdjustmentTable = lines;
+                ultraGrid1.DataSource = lines;
+                ultraGrid1.DisplayLayout.Override.AllowUpdate = DefaultableBoolean.False;
+                ultraGrid1.AfterCellUpdate -= UltraGrid1_AfterCellUpdate;
+                ultraGrid1.DoubleClickCell -= UltraGrid1_DoubleClickCell;
+                ultraGrid1.ClickCell -= UltraGrid1_ClickCell;
+                ultraGrid1.KeyDown -= UltraGrid1_KeyDown;
+                foreach (Control control in new Control[] { txtb_barcode, txt_Adjno, dateTimePicker1, txtb_reason, txteditor_remark, btn_ItemLoad })
+                    control.Enabled = false;
+                KeyPreview = false;
+            }
         }
 
         public void ReturnTable()
@@ -972,6 +1034,8 @@ namespace PosBranch_Win.Transaction
 
         private void btnClear_Click(object sender, EventArgs e)
         {
+            if (activityView) return;
+
             try
             {
                 txtb_reason.Clear();
@@ -1079,6 +1143,8 @@ namespace PosBranch_Win.Transaction
 
         private void btnSave_Click(object sender, EventArgs e)
         {
+            if (activityView) return;
+
             if (_isSaving) return;
 
             try
@@ -1313,6 +1379,8 @@ namespace PosBranch_Win.Transaction
 
         private void btn_update_Click(object sender, EventArgs e)
         {
+            if (activityView) return;
+
             if (_isSaving) return;
 
             try
@@ -1648,6 +1716,8 @@ namespace PosBranch_Win.Transaction
         // so we cannot rely on btnSave.Visible. Use _isUpdateMode flag instead.
         public void Save()
         {
+            if (activityView) return;
+
             if (_isUpdateMode)
             {
                 btn_update_Click(this, EventArgs.Empty);

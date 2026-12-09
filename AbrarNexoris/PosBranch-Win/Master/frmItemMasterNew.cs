@@ -5573,7 +5573,7 @@ namespace PosBranch_Win.Master
         }
 
         // Load an item by its ID
-        private void LoadItemById(int itemId)
+        internal void LoadItemById(int itemId)
         {
             try
             {

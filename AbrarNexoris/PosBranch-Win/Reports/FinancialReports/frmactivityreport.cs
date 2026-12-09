@@ -1,3 +1,8 @@
+using ModelClass;
+using ModelClass.TransactionModels;
+using PosBranch_Win.Accounts;
+using PosBranch_Win.Master;
+using PosBranch_Win.Transaction;
 using Infragistics.Win;
 using Infragistics.Win.Misc;
 using Infragistics.Win.UltraWinEditors;
@@ -22,6 +27,7 @@ namespace PosBranch_Win.Reports.FinancialReports
     {
         internal const string Title = "Activity Report";
         private const string Snapshot = "Snapshot";
+        private const string VoucherSnapshotColumn = "VoucherSnapshot";
         private const string ChangesColumn = "Changes";
         private const string ActionLabelColumn = "ActionLabel";
         private enum ReportPeriod
@@ -133,7 +139,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             reportGrid.UseMatrixFooter("Module", count => $"Total ({count:N0} activities)", null);
             gridReport.InitializeLayout += InitializeGridLayout;
             gridReport.InitializeRow += StyleActivityRow;
-            gridReport.DoubleClickRow += OpenRowDetails;
+            gridReport.MouseClick += OpenRowDetails;
             Load += async (sender, e) =>
             {
                 reportGrid.Initialize();
@@ -341,6 +347,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             var images = result.Tables[1].AsEnumerable().ToLookup(row => row.Field<Guid>("AnchorId"));
             result.Tables.Remove(rows);
             rows.Columns.Add(Snapshot, typeof(string));
+            rows.Columns.Add(VoucherSnapshotColumn, typeof(JournalVoucher));
             rows.Columns.Add(ChangesColumn, typeof(string));
             rows.Columns.Add(ActionLabelColumn, typeof(string));
 
@@ -356,6 +363,20 @@ namespace PosBranch_Win.Reports.FinancialReports
 
                 IEnumerable<DataRow> captured = row["AuditGroupId"] is Guid group
                     ? images[group] : Enumerable.Empty<DataRow>();
+                if (module == "General Payment" || module == "General Receipt")
+                {
+                    JournalVoucher voucher = ActivityReportText.VoucherSnapshot(row, captured);
+                    if (voucher != null)
+                        row[VoucherSnapshotColumn] = voucher;
+
+                    if (action == "DELETE")
+                    {
+                        object amount = voucher == null ? row["Amount"] : voucher.TotalDebit;
+                        row[Snapshot] = ActivityReportText.Summary(action, module, string.Empty, amount);
+                        continue;
+                    }
+                }
+
                 if (action == "SAVE")
                 {
                     row[Snapshot] = ActivityReportText.SavedForm(module, notes, captured, row["Amount"]);
@@ -418,43 +439,154 @@ namespace PosBranch_Win.Reports.FinancialReports
             return rows;
         }
 
-        private void OpenRowDetails(object sender, DoubleClickRowEventArgs e)
+        private async void OpenRowDetails(object sender, MouseEventArgs e)
         {
-            UltraGridCell cell = gridReport.ActiveCell;
-            if (e.Row == null || !e.Row.IsDataRow || cell == null || cell.Row != e.Row ||
-                (cell.Column.Key != Snapshot && cell.Column.Key != ChangesColumn))
+            if (e.Button != MouseButtons.Left)
                 return;
 
-            string value = Convert.ToString(e.Row.Cells[Snapshot].Value);
-            if (!string.IsNullOrWhiteSpace(value))
-                ShowActivityText(cell.Column.Header.Caption, value, cell);
+            UIElement element = gridReport.DisplayLayout.UIElement?.ElementFromPoint(e.Location);
+            var clickedRow = element?.GetContext(typeof(UltraGridRow)) as UltraGridRow;
+            if (!(clickedRow?.ListObject is DataRowView item))
+                return;
+
+            Home home = Application.OpenForms.OfType<Home>().FirstOrDefault();
+            if (home == null || home.IsDisposed)
+                return;
+
+            DataRow row = item.Row;
+            string module = Convert.ToString(row["Module"]);
+            string action = Convert.ToString(row["ActionType"]);
+            string document = Convert.ToString(row["DocumentNo"]);
+            string source = Convert.ToString(row["Source"]);
+            string title = string.IsNullOrWhiteSpace(document) ? module : $"{module} #{document}";
+            try
+            {
+                Form form = CreateDocumentForm(row, module, action, document);
+                if (form != null)
+                {
+                    string tabTitle = row[VoucherSnapshotColumn] is JournalVoucher
+                        ? ActivityTabTitle(row, title, ActivityReportText.ActionLabel(action))
+                        : title;
+                    home.OpenFormInTabSafe(form, tabTitle);
+                    return;
+                }
+
+                string value = Convert.ToString(row[Snapshot]);
+                string detailTitle = ActivityTabTitle(row, title, ActivityReportText.ActionLabel(action));
+                var cell = element.GetContext(typeof(UltraGridCell)) as UltraGridCell;
+                Color textColor = cell?.Appearance.ForeColor ?? Color.Empty;
+
+                if (action == "DELETE" && source == "Voucher deletion audit")
+                {
+                    int? branchId = row.Field<int?>("EventBranchId");
+                    int? yearId = row.Field<int?>("EventFinYearId");
+                    int? counterId = row.Field<int?>("EventCounterId");
+                    DateTime activityDate = row.Field<DateTime>("ActivityDate");
+                    using (DataTable archive = await Task.Run(() =>
+                    {
+                        using (var repository = new ActivityReportRepository())
+                            return repository.GetDetails(branchId, yearId, counterId, module, document,
+                                source, action, activityDate);
+                    }))
+                    {
+                        if (archive.Rows.Count > 0)
+                            value = Convert.ToString(archive.Rows[0]["Details"]);
+                    }
+                }
+
+                if (!IsDisposed && !home.IsDisposed && !string.IsNullOrWhiteSpace(value))
+                    home.OpenFormInTabSafe(CreateActivityTextForm(detailTitle, value, textColor), detailTitle);
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed)
+                    MessageBox.Show(this, ex.Message, "Unable to open activity", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
-        private void ShowActivityText(string title, string value, UltraGridCell styledCell)
+        private static string ActivityTabTitle(DataRow row, string title, string action)
         {
-            using (var detailFont = new Font(Font, styledCell.Appearance.FontData.Bold == DefaultableBoolean.True
-                ? FontStyle.Bold : FontStyle.Regular))
-            using (var viewer = new Form
+            DateTime activityDate = row.Field<DateTime>("ActivityDate");
+            string branchName = Convert.ToString(row["BranchName"]);
+            int? yearId = row.Field<int?>("EventFinYearId");
+            return $"{title} - {action} ({branchName}, FY {yearId}, {activityDate:dd MMM yyyy HH:mm:ss.fff})";
+        }
+
+        private static Form CreateDocumentForm(DataRow row, string module, string action, string document)
+        {
+            if (row[VoucherSnapshotColumn] is JournalVoucher voucher)
             {
-                Text = title,
-                StartPosition = FormStartPosition.CenterParent,
-                Size = new Size(800, 520)
-            })
-            using (var text = new TextBox
+                string label = ActivityReportText.ActionLabel(action);
+                if (module == "General Payment")
+                    return new FrmGeneralPayment(voucher, label);
+                if (module == "General Receipt")
+                    return new FrmGeneralReceipt(voucher, label);
+            }
+
+            if (action == "DELETE")
+                return null;
+
+            int? branchId = row.Field<int?>("EventBranchId");
+            int? yearId = row.Field<int?>("EventFinYearId");
+            if (branchId != SessionContext.BranchId || (yearId.HasValue && yearId != SessionContext.FinYearId))
+                return null;
+
+            if (module == "Item Master" && Convert.ToString(row["Source"]) == "Item activity log")
+            {
+                using (var repository = new ActivityReportRepository())
+                {
+                    int? itemId = repository.GetLoggedItemId(document, branchId.Value,
+                        yearId ?? SessionContext.FinYearId, row.Field<DateTime>("ActivityDate"));
+                    return itemId.HasValue
+                        ? LoadDocument(new frmItemMasterNew(), form => form.LoadItemById(itemId.Value))
+                        : null;
+                }
+            }
+
+            if (!int.TryParse(document, out int id) || id <= 0)
+                return null;
+
+            switch (module)
+            {
+                case "General Payment": return new FrmGeneralPayment(document);
+                case "General Receipt": return new FrmGeneralReceipt(document);
+                case "Vendor Payment": return new FrmPayment(id);
+                case "Customer Receipt": return new FrmReceipt(id);
+                case "Sales Invoice": return new frmSalesInvoice(id);
+                case "Purchase Invoice":
+                    using (var repository = new ActivityReportRepository())
+                    {
+                        int? purchaseId = repository.GetPurchaseId(id, branchId.Value, yearId ?? SessionContext.FinYearId);
+                        return purchaseId.HasValue ? new FrmPurchase(purchaseId.Value) : null;
+                    }
+                case "Sales Return": return LoadDocument(new frmSalesReturn(), form => form.LoadSalesReturnDetails(id));
+                case "Purchase Return": return LoadDocument(new frmPurchaseReturn(), form => form.LoadPurchaseReturnByNumber(id));
+                case "Stock Adjustment": return LoadDocument(new FrmStockAdjustment(), form => form.LoadActivityAdjustment(id, branchId.Value, yearId ?? SessionContext.FinYearId));
+                case "Item Master": return LoadDocument(new frmItemMasterNew(), form => form.LoadItemById(id));
+                case "Ledger Master": return LoadDocument(new FrmLedgers(), form => form.LoadLedgerById(id));
+                default: return null;
+            }
+        }
+
+        private static T LoadDocument<T>(T form, Action<T> load) where T : Form
+        {
+            form.Load += (sender, args) => load(form);
+            return form;
+        }
+
+        private static Form CreateActivityTextForm(string title, string value, Color textColor)
+        {
+            var viewer = new Form { Text = title };
+            viewer.Controls.Add(new TextBox
             {
                 Dock = DockStyle.Fill,
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
                 Text = value,
-                ForeColor = styledCell.Appearance.ForeColor.IsEmpty
-                    ? SystemColors.WindowText : styledCell.Appearance.ForeColor,
-                Font = detailFont
-            })
-            {
-                viewer.Controls.Add(text);
-                viewer.ShowDialog(this);
-            }
+                ForeColor = textColor.IsEmpty ? SystemColors.WindowText : textColor
+            });
+            return viewer;
         }
 
         private void InitializeGridLayout(object sender, InitializeLayoutEventArgs e)
@@ -464,7 +596,7 @@ namespace PosBranch_Win.Reports.FinancialReports
 
             e.Layout.AutoFitStyle = AutoFitStyle.None;
             var main = e.Layout.Bands[0];
-            foreach (string key in new[] { "RowVersion", "Details", "Source", "ActionType", "EventBranchId", "EventFinYearId", "EventCounterId", "AuditGroupId" })
+            foreach (string key in new[] { "RowVersion", "Details", "Source", "ActionType", "EventBranchId", "EventFinYearId", "EventCounterId", "AuditGroupId", VoucherSnapshotColumn })
                 HideInternalColumn(main.Columns[key]);
             int position = 0;
             void Column(string key, string caption, int width, string format = null, HAlign align = HAlign.Left)
