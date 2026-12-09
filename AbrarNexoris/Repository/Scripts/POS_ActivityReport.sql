@@ -420,6 +420,24 @@ BEGIN
     CREATE UNIQUE CLUSTERED INDEX IX_MatchedLogs_Row ON #MatchedLogs(ReportRowId);
     CREATE UNIQUE INDEX IX_MatchedLogs_Event ON #MatchedLogs(EventId);
 
+    -- A general voucher deletion writes the archive and captures the removed
+    -- postings in the same operation. Keep the archive row and attach its postings.
+    ;WITH VoucherDeleteMatches AS
+    (
+        SELECT e.ReportRowId, a.EventId,
+            COUNT(*) OVER (PARTITION BY e.ReportRowId) AS Captures,
+            COUNT(*) OVER (PARTITION BY a.EventId) AS Archives
+        FROM #Events e
+        JOIN #ActivityImages a ON a.EventId=a.AnchorId AND a.SourceTable=N'Vouchers'
+          AND a.ActionType=N'DELETE' AND a.Module=e.Module AND a.DocumentNo=e.DocumentNo
+          AND a.CompanyId=e.CompanyId AND a.BranchId=e.BranchId AND a.FinYearId=e.FinYearId
+          AND a.ActivityDate BETWEEN DATEADD(second,-2,e.ActivityDate) AND DATEADD(second,1,e.ActivityDate)
+        WHERE e.Source=N'Voucher deletion audit' AND e.Module IN (N'General Payment',N'General Receipt')
+          AND NOT EXISTS (SELECT 1 FROM #MatchedLogs m WHERE m.EventId=a.EventId)
+    )
+    INSERT #MatchedLogs (ReportRowId, EventId)
+    SELECT ReportRowId, EventId FROM VoucherDeleteMatches WHERE Captures=1 AND Archives=1;
+
     INSERT #Events (ActivityDate, CompanyId, BranchId, FinYearId, UserId, UserName, CounterId, CounterName,
                     Category, Module, ActionType, DocumentNo, RowVersion, Amount, Source, Details, AuditGroupId)
     SELECT a.ActivityDate, a.CompanyId, a.BranchId, a.FinYearId, a.UserId, NULL, a.CounterId, NULL,

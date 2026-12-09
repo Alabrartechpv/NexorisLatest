@@ -7343,9 +7343,24 @@ namespace PosBranch_Win.Transaction
                     return;
                 }
 
-                // Open the Purchase Return Update form
-                PurcahseReturnUpdate updateForm = new PurcahseReturnUpdate();
-                if (updateForm.ShowDialog() == DialogResult.OK)
+                using (var updateForm = new PurcahseReturnUpdate())
+                {
+                    if (updateForm.ShowDialog() == DialogResult.OK)
+                        LoadPurchaseReturnByNumber(updateForm.SelectedPRNo);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error opening purchase return history: " + ex.Message, "Error",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        internal void LoadPurchaseReturnByNumber(int selectedPRNo)
+        {
+            try
+            {
+                if (selectedPRNo > 0)
                 {
                     // Save the original readonly state of TxtBarcode
                     _originalTxtBarcodeReadOnly = TxtBarcode.ReadOnly;
@@ -7353,7 +7368,6 @@ namespace PosBranch_Win.Transaction
                     // Make TxtBarcode read-only since items are loaded via button1 (purchasereturnupdate)
                     TxtBarcode.ReadOnly = true;
 
-                    int selectedPRNo = updateForm.SelectedPRNo;
                     System.Diagnostics.Debug.WriteLine($"Selected PR No: {selectedPRNo}");
 
                     // Set the PR number in TxtSRNO
@@ -7632,12 +7646,14 @@ namespace PosBranch_Win.Transaction
                     System.Diagnostics.Debug.WriteLine($"SQL connection opened for PR: {prNo}");
 
                     // Direct query to find PR by PR number
-                    string directPRQuery = "SELECT * FROM PReturnMaster WHERE PReturnNo = @PReturnNo AND BranchId = @BranchId AND CompanyId = @CompanyId";
+                    string directPRQuery = "SELECT * FROM PReturnMaster WHERE PReturnNo = @PReturnNo AND BranchId = @BranchId AND CompanyId = @CompanyId AND FinYearId = @FinYearId";
                     using (SqlCommand cmd = new SqlCommand(directPRQuery, conn))
                     {
                         cmd.Parameters.AddWithValue("@PReturnNo", prNo);
                         cmd.Parameters.AddWithValue("@BranchId", ModelClass.SessionContext.BranchId);
                         cmd.Parameters.AddWithValue("@CompanyId", ModelClass.SessionContext.CompanyId);
+
+                        cmd.Parameters.AddWithValue("@FinYearId", ModelClass.SessionContext.FinYearId);
 
                         using (SqlDataReader reader = cmd.ExecuteReader())
                         {
@@ -7910,16 +7926,19 @@ namespace PosBranch_Win.Transaction
                                   ItemMaster im ON prd.ItemID = im.ItemId
                                LEFT JOIN 
                                   PriceSettings ps ON prd.ItemID = ps.ItemId AND prd.UnitId = ps.UnitId
+                                      AND prd.CompanyId = ps.CompanyId AND prd.BranchId = ps.BranchId
                                WHERE
                                   prd.PReturnNo = @PReturnNo
                                   AND prd.CompanyId = @CompanyId 
-                                  AND prd.BranchID = @BranchId";
+                                  AND prd.BranchID = @BranchId
+                                  AND prd.FinYearId = @FinYearId";
 
                     using (SqlCommand cmd = new SqlCommand(sql, conn))
                     {
                         cmd.Parameters.AddWithValue("@PReturnNo", prNo);
                         cmd.Parameters.AddWithValue("@CompanyId", Convert.ToInt32(DataBase.CompanyId));
                         cmd.Parameters.AddWithValue("@BranchId", Convert.ToInt32(DataBase.BranchId));
+                        cmd.Parameters.AddWithValue("@FinYearId", ModelClass.SessionContext.FinYearId);
 
                         System.Diagnostics.Debug.WriteLine($"Query parameters: PR#{prNo}, CompanyId={DataBase.CompanyId}, BranchId={DataBase.BranchId}");
 

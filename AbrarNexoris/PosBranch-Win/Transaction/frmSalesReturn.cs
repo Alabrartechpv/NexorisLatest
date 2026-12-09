@@ -3036,7 +3036,7 @@ namespace PosBranch_Win.Transaction
             }
         }
 
-        private void LoadSalesReturnDetails(int returnNo)
+        internal void LoadSalesReturnDetails(int returnNo)
         {
             try
             {

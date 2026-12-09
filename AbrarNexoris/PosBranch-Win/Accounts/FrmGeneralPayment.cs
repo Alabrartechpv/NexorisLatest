@@ -28,6 +28,7 @@ namespace PosBranch_Win.Accounts
         private UltraLabel lblCashBankBalance;
         private long currentVoucherId;
         private bool isBinding;
+        private JournalVoucher snapshotView;
 
         public FrmGeneralPayment()
         {
@@ -40,8 +41,8 @@ namespace PosBranch_Win.Accounts
 
             FrmLedgers.LedgerSaved += OnExternalLedgerSaved;
             this.Disposed += (s, e) => { FrmLedgers.LedgerSaved -= OnExternalLedgerSaved; };
-            this.VisibleChanged += (s, e) => { if (this.Visible && !isBinding) { BindLedgers(); UpdateCashBankBalanceDisplay(); } };
-            this.Enter += (s, e) => { if (!isBinding) { BindLedgers(); UpdateCashBankBalanceDisplay(); } };
+            this.VisibleChanged += (s, e) => { if (this.Visible && !isBinding && snapshotView == null) { BindLedgers(); UpdateCashBankBalanceDisplay(); } };
+            this.Enter += (s, e) => { if (!isBinding && snapshotView == null) { BindLedgers(); UpdateCashBankBalanceDisplay(); } };
         }
 
         public FrmGeneralPayment(string voucherNo) : this()
@@ -59,9 +60,36 @@ namespace PosBranch_Win.Accounts
             };
         }
 
+        internal FrmGeneralPayment(JournalVoucher snapshot, string action) : this()
+        {
+            Text = $"General Payment {snapshot.VoucherNumber} - {action}";
+            Load += (sender, args) =>
+            {
+                snapshotView = snapshot;
+                if (snapshot.BranchID > 0)
+                {
+                    CmboBranch.Value = snapshot.BranchID;
+                    BindLedgers();
+                }
+                LoadPaymentToForm(snapshot);
+                txtVoucherNo.ReadOnly = true;
+                dtpVoucherDate.Enabled = false;
+                txtNarration.ReadOnly = true;
+                CmboCashBank.ReadOnly = true;
+                gridPayment.DisplayLayout.Override.AllowUpdate = DefaultableBoolean.False;
+                gridPayment.DisplayLayout.Override.AllowAddNew = AllowAddNew.No;
+                gridPayment.DisplayLayout.Override.AllowDelete = DefaultableBoolean.False;
+                gridPayment.KeyDown -= gridPayment_KeyDown;
+                btnHistory.Enabled = false;
+                if (btnAddLedger != null)
+                    btnAddLedger.Enabled = false;
+                KeyPreview = false;
+            };
+        }
+
         private void OnExternalLedgerSaved(object sender, EventArgs e)
         {
-            if (this.IsDisposed) return;
+            if (this.IsDisposed || snapshotView != null) return;
             try
             {
                 if (this.InvokeRequired)
@@ -843,6 +871,8 @@ namespace PosBranch_Win.Accounts
 
         public void Save()
         {
+            if (snapshotView != null) return;
+
             currentVoucherId = 0;
             SavePayment(false);
         }
@@ -873,6 +903,8 @@ namespace PosBranch_Win.Accounts
 
         public void ClearForm()
         {
+            if (snapshotView != null) return;
+
             try
             {
                 if (gridPayment != null)
@@ -1090,6 +1122,8 @@ namespace PosBranch_Win.Accounts
 
         private void SavePayment(bool requireExisting)
         {
+            if (snapshotView != null) return;
+
             try
             {
                 gridPayment.PerformAction(UltraGridAction.ExitEditMode);
@@ -1136,6 +1170,8 @@ namespace PosBranch_Win.Accounts
 
         private void LoadPayment()
         {
+            if (snapshotView != null) return;
+
             try
             {
                 if (string.IsNullOrWhiteSpace(txtVoucherNo.Text))
@@ -1172,6 +1208,26 @@ namespace PosBranch_Win.Accounts
         private void LoadPaymentToForm(JournalVoucher journal)
         {
             isBinding = true;
+            if (snapshotView != null && ledgerTable != null && cashBankTable != null)
+            {
+                foreach (JournalVoucherLine line in journal.Lines.Where(line => line.LedgerID > 0))
+                {
+                    DataRow ledger = ledgerTable.AsEnumerable()
+                        .FirstOrDefault(row => Convert.ToInt64(row["LedgerID"]) == line.LedgerID);
+                    if (ledger == null)
+                    {
+                        ledger = ledgerTable.NewRow();
+                        ledger["LedgerID"] = line.LedgerID;
+                        ledger["LedgerName"] = line.LedgerName;
+                        ledgerTable.Rows.Add(ledger);
+                    }
+                    else
+                    {
+                        ledger["LedgerName"] = line.LedgerName;
+                    }
+                }
+            }
+
             currentVoucherId = journal.VoucherID;
             txtVoucherNo.Text = journal.VoucherNumber;
 
@@ -1192,6 +1248,13 @@ namespace PosBranch_Win.Accounts
             if (creditLine != null && creditLine.LedgerID > 0)
             {
                 EnsureCashBankLedgerPresent(creditLine.LedgerID);
+                if (snapshotView != null)
+                {
+                    DataRow archivedLedger = cashBankTable.AsEnumerable()
+                        .FirstOrDefault(row => Convert.ToInt64(row["LedgerID"]) == creditLine.LedgerID);
+                    if (archivedLedger != null)
+                        archivedLedger["LedgerName"] = creditLine.LedgerName;
+                }
                 CmboCashBank.Value = creditLine.LedgerID;
             }
 
@@ -1213,6 +1276,8 @@ namespace PosBranch_Win.Accounts
                 journalLineTable.Rows.Add(journalLineTable.NewRow());
             }
 
+            if (snapshotView != null)
+                ApplyLedgerValueList();
             isBinding = false;
             UpdateTotals();
             UpdateCashBankBalanceDisplay();
@@ -1220,6 +1285,8 @@ namespace PosBranch_Win.Accounts
 
         private void DeletePayment()
         {
+            if (snapshotView != null) return;
+
             if (currentVoucherId <= 0)
             {
                 MessageBox.Show("Load a payment voucher before deleting.", "Information",

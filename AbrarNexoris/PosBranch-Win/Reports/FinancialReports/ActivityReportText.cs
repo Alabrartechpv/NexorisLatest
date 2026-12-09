@@ -1,3 +1,4 @@
+using ModelClass.TransactionModels;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -758,6 +759,62 @@ namespace PosBranch_Win.Reports.FinancialReports
                 parts.Add($"{column.Label}: {DisplayValue(column.Label, value)}");
             }
             return string.Join(" · ", parts);
+        }
+
+        internal static JournalVoucher VoucherSnapshot(DataRow row, IEnumerable<DataRow> images)
+        {
+            string module = Convert.ToString(row["Module"]);
+            bool payment = module == "General Payment";
+            if (!payment && module != "General Receipt")
+                return null;
+
+            string action = Convert.ToString(row["ActionType"]);
+            string version = action == "DELETE" ? "Before" : "After";
+            var postings = images.Where(image => Convert.ToString(image["Module"]) == module &&
+                    Convert.ToString(image["RowVersion"]) == version &&
+                    Convert.ToString(image["ActionType"]) == action)
+                .Select(image => Parse(Convert.ToString(image["Details"]))).ToList();
+            if (postings.Count == 0 || !long.TryParse(Convert.ToString(row["DocumentNo"]), out long voucherId))
+                return null;
+
+            var header = postings[0];
+            if (!DateTime.TryParse(Find(header, "VoucherDate"), CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out DateTime voucherDate))
+                return null;
+
+            var voucher = new JournalVoucher
+            {
+                VoucherID = voucherId,
+                VoucherNumber = Find(header, "VoucherNumber"),
+                VoucherDate = voucherDate,
+                VoucherType = payment ? "GENPAY" : "GENREC",
+                BranchID = row.Field<int?>("EventBranchId") ?? 0,
+                FinYearID = row.Field<int?>("EventFinYearId") ?? 0,
+                Narration = Find(header, "Narration")
+            };
+            foreach (var posting in postings)
+            {
+                if (!long.TryParse(Find(posting, "LedgerID"), out long ledgerId) ||
+                    !int.TryParse(Find(posting, "SlNo"), out int lineNo) ||
+                    !decimal.TryParse(Find(posting, "Debit"), NumberStyles.Float, CultureInfo.InvariantCulture, out decimal debit) ||
+                    !decimal.TryParse(Find(posting, "Credit"), NumberStyles.Float, CultureInfo.InvariantCulture, out decimal credit))
+                    return null;
+
+                voucher.Lines.Add(new JournalVoucherLine
+                {
+                    SlNo = lineNo,
+                    LedgerID = ledgerId,
+                    LedgerName = Find(posting, "LedgerName"),
+                    Debit = debit,
+                    Credit = credit,
+                    Narration = Find(posting, "Narration")
+                });
+            }
+
+            if (voucher.Lines.Count < 2 || voucher.TotalDebit <= 0 || voucher.TotalDebit != voucher.TotalCredit)
+                return null;
+            voucher.Lines = voucher.Lines.OrderBy(line => line.SlNo).ToList();
+            return voucher;
         }
 
         private static Dictionary<string, string> Parse(string text)

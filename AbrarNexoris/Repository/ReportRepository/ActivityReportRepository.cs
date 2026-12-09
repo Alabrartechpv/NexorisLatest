@@ -31,6 +31,58 @@ namespace Repository.ReportRepository
             });
         }
 
+        public int? GetLoggedItemId(string itemNumber, int branchId, int finYearId, DateTime activityDate)
+        {
+            EnsureAdministrator();
+
+            using (var command = new SqlCommand(@"
+SELECT CASE WHEN COUNT(DISTINCT ItemId) = 1 THEN MIN(ItemId) END
+FROM dbo.ItemActivityLog
+WHERE CompanyId = @CompanyId AND BranchId = @BranchId AND FinYearId = @FinYearId
+  AND ItemNo = @ItemNo AND CreatedOn = @CreatedOn;", (SqlConnection)DataConnection))
+            {
+                command.Parameters.Add("@CompanyId", SqlDbType.Int).Value = SessionContext.CompanyId;
+                command.Parameters.Add("@BranchId", SqlDbType.Int).Value = branchId;
+                command.Parameters.Add("@FinYearId", SqlDbType.Int).Value = finYearId;
+                command.Parameters.Add("@ItemNo", SqlDbType.NVarChar, 100).Value = itemNumber;
+                command.Parameters.Add("@CreatedOn", SqlDbType.DateTime).Value = activityDate;
+                DataConnection.Open();
+                object result = command.ExecuteScalar();
+                return result == null || result == DBNull.Value ? (int?)null : Convert.ToInt32(result);
+            }
+        }
+
+        public int? GetPurchaseId(int purchaseNo, int branchId, int finYearId)
+        {
+            EnsureAdministrator();
+
+            using (var command = new SqlCommand(@"
+SELECT CASE WHEN COUNT(*) = 1 THEN MIN(Pid) END
+FROM dbo.PMaster
+WHERE CompanyId = @CompanyId AND BranchId = @BranchId AND FinYearId = @FinYearId
+  AND PurchaseNo = @PurchaseNo;", (SqlConnection)DataConnection))
+            {
+                command.Parameters.Add("@CompanyId", SqlDbType.Int).Value = SessionContext.CompanyId;
+                command.Parameters.Add("@BranchId", SqlDbType.Int).Value = branchId;
+                command.Parameters.Add("@FinYearId", SqlDbType.Int).Value = finYearId;
+                command.Parameters.Add("@PurchaseNo", SqlDbType.Int).Value = purchaseNo;
+                bool openConnection = DataConnection.State == ConnectionState.Closed;
+                if (openConnection)
+                    DataConnection.Open();
+
+                try
+                {
+                    object result = command.ExecuteScalar();
+                    return result == null || result == DBNull.Value ? (int?)null : Convert.ToInt32(result);
+                }
+                finally
+                {
+                    if (openConnection)
+                        DataConnection.Close();
+                }
+            }
+        }
+
         public DataTable GetDetails(int? branchId, int? finYearId, int? counterId, string module, string documentNo,
             string source, string action, DateTime activityDate)
         {
@@ -61,8 +113,7 @@ namespace Repository.ReportRepository
 
         private DataSet Read(string procedure, Action<SqlParameterCollection> addFilters = null)
         {
-            if (!SessionContext.IsAdmin || SessionContext.UserId <= 0 || SessionContext.CompanyId <= 0)
-                throw new UnauthorizedAccessException("The Activity Report requires an administrator for the current company.");
+            EnsureAdministrator();
 
             using (var command = new SqlCommand(procedure, (SqlConnection)DataConnection))
             using (var adapter = new SqlDataAdapter(command))
@@ -84,6 +135,12 @@ namespace Repository.ReportRepository
                     throw;
                 }
             }
+        }
+
+        private static void EnsureAdministrator()
+        {
+            if (!SessionContext.IsAdmin || SessionContext.UserId <= 0 || SessionContext.CompanyId <= 0)
+                throw new UnauthorizedAccessException("The Activity Report requires an administrator for the current company.");
         }
 
         private static void AddOptionalText(SqlParameterCollection parameters, string name, int length, string value)
