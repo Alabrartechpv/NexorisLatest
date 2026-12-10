@@ -6204,6 +6204,8 @@ namespace PosBranch_Win.Transaction
 
                 // Reset panel visibility: show label4 panel, hide label6 panel
                 ultraPanel11.Visible = true;
+
+
                 ultraPanel12.Visible = false;
 
                 // Reset button visibility

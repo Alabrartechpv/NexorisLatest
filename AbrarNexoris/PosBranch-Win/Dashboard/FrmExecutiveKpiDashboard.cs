@@ -364,7 +364,7 @@ namespace PosBranch_Win.Dashboard
 
             if (lblDashboardSubtitle != null)
             {
-                lblDashboardSubtitle.Text = "43 Key Business Metrics, EOD Reconciliation & Performance Matrix";
+                lblDashboardSubtitle.Text = "44 Key Business Metrics, EOD Reconciliation & Performance Matrix";
             }
 
             // ═══════════════════════════════════════════════════════════════════
@@ -522,7 +522,14 @@ namespace PosBranch_Win.Dashboard
                     FormatCurr(_model.TotalAssets),
                     $"Liab: {FormatCurr(_model.TotalLiabilities)}",
                     Color.FromArgb(14, 47, 108),
-                    () => DrillDown("DailyMovement"))
+                    () => DrillDown("DailyMovement")),
+
+                // 44. All Transactions Summary
+                CreateKpiCard("44. All Transactions", "Consolidated one-page summary of Sales, Returns, Purchases, Stock Adjustments, Receipts, Payments & Journals",
+                    "10 Types",
+                    "All Transactions ➔",
+                    Color.FromArgb(15, 118, 110),
+                    () => DrillDown("AllTransactions"))
             };
 
             // Display in clean full-width responsive grid:
@@ -985,6 +992,10 @@ namespace PosBranch_Win.Dashboard
                     case "AssetProgression":
                         formToOpen = new Reports.FinancialReports.FrmDailyFinancialMovement();
                         title = "Daily Financial Movement & Asset Progression";
+                        break;
+                    case "AllTransactions":
+                        formToOpen = new Reports.FinancialReports.frmAllTransactionsReport();
+                        title = "All Transactions Summary";
                         break;
                     case "VendorPaymentReport":
                         formToOpen = new Reports.FinancialReports.frmVendorPaymentReport();

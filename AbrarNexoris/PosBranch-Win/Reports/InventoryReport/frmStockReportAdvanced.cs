@@ -74,12 +74,25 @@ namespace PosBranch_Win.Reports.InventoryReport
         private ColumnFilterDropdownForm _activeDropdownForm = null;
         private DateTime _lastDropdownCloseTime = DateTime.MinValue;
         private string _lastClosedColumnKey = null;
+        private bool _showMovementBreakdown = false;
 
         public frmStockReportAdvanced()
         {
             InitializeComponent();
             InitializeForm();
             InitializeBackgroundWorker();
+        }
+
+        public void LoadForPeriod(DateTime fromDate, DateTime toDate, bool showMovementBreakdown = true)
+        {
+            _showMovementBreakdown = showMovementBreakdown;
+            if (ultraComboPresetDates != null)
+            {
+                ultraComboPresetDates.Value = "Custom";
+            }
+            ultraDateTimeEditorFrom.Value = fromDate.Date;
+            ultraDateTimeEditorTo.Value = toDate.Date;
+            btnSearch_Click(this, EventArgs.Empty);
         }
 
         private void InitializeBackgroundWorker()
@@ -1541,6 +1554,25 @@ namespace PosBranch_Win.Reports.InventoryReport
                 band.Columns["FutureSalesValue"].CellAppearance.ForeColor = Color.FromArgb(128, 0, 128);
 
             ReportGridLayoutHelper.ApplySavedLayout("StockReportAdvanced", ultraGridStock, userHiddenColumnKeys);
+
+            if (_showMovementBreakdown)
+            {
+                ConfigureColumn(band, "OpeningStock", "Opening Stock", 95, "#,##0.##", HAlign.Right, 7);
+                ConfigureColumn(band, "Purchase", "Purchase", 85, "#,##0.##", HAlign.Right, 8);
+                ConfigureColumn(band, "PurchaseReturn", "Purchase Return", 100, "#,##0.##", HAlign.Right, 9);
+                ConfigureColumn(band, "StockAdjustmentIn", "Adj In", 75, "#,##0.##", HAlign.Right, 10);
+                ConfigureColumn(band, "StockAdjustmentOut", "Adj Out", 80, "#,##0.##", HAlign.Right, 11);
+                ConfigureColumn(band, "StockTransferIn", "Transfer In", 85, "#,##0.##", HAlign.Right, 12);
+                ConfigureColumn(band, "StockTransferOut", "Transfer Out", 90, "#,##0.##", HAlign.Right, 13);
+                ConfigureColumn(band, "Sales", "Sales", 80, "#,##0.##", HAlign.Right, 14);
+                ConfigureColumn(band, "SalesReturn", "Sales Return", 90, "#,##0.##", HAlign.Right, 15);
+                ConfigureColumn(band, "ClosingStock", "Stock", 80, "#,##0.##", HAlign.Right, 16);
+                ConfigureColumn(band, "HoldQty", "Hold", 70, "#,##0.##", HAlign.Right, 17);
+                ConfigureColumn(band, "AvailableStock", "Available", 85, "#,##0.##", HAlign.Right, 18);
+                ConfigureColumn(band, "StockValue", "Stock Value", 100, "#,##0.00", HAlign.Right, 19);
+                ConfigureColumn(band, "FutureSalesValue", "Future Sales Value", 110, "#,##0.00", HAlign.Right, 20);
+            }
+
             UpdateHeaderFilterIcons();
             if (columnChooserForm != null && columnChooserForm.Visible)
             {

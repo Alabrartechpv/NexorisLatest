@@ -124,6 +124,7 @@ namespace PosBranch_Win
             new ReportNavigatorDefinition("Analysis", "General Ledger Statement", "GeneralLedger"),
             new ReportNavigatorDefinition("Analysis", "Daily Movement", "DailyFinancialMovement"),
             new ReportNavigatorDefinition("Analysis", "Day Book", "DayBook"),
+            new ReportNavigatorDefinition("Analysis", "All Transactions Summary", "AllTransactionsReport"),
             new ReportNavigatorDefinition("Analysis", "Counter Closing Report", "ShiftReconciliationReport"),
             new ReportNavigatorDefinition("Analysis", "Bank Statement", "BankStatementReport"),
             new ReportNavigatorDefinition("Date-wise", "Date-wise Purchase Report", "DatewisePurchaseReport"),
@@ -3437,6 +3438,7 @@ namespace PosBranch_Win
             if (tk == "GeneralLedger") return "generalledger";
             if (tk == "DailyFinancialMovement") return "dailyfinancialmovement";
             if (tk == "DayBook") return "daybook";
+            if (tk == "AllTransactionsReport") return "daybook";
             if (tk == "BankReconciliation") return "bankreconciliation";
             if (tk == "BankStatementReport") return "bankstatement";
             if (tk == "ShiftReconciliationReport") return "shiftreconciliation";
@@ -4221,6 +4223,11 @@ namespace PosBranch_Win
             {
                 PosBranch_Win.Reports.FinancialReports.FrmDayBook dbBook = new PosBranch_Win.Reports.FinancialReports.FrmDayBook();
                 OpenFormInTabSafe(dbBook, "Day Book");
+            }
+            if (e.Tool.Key == "AllTransactionsReport")
+            {
+                PosBranch_Win.Reports.FinancialReports.frmAllTransactionsReport allTx = new PosBranch_Win.Reports.FinancialReports.frmAllTransactionsReport();
+                OpenFormInTabSafe(allTx, "All Transactions Summary");
             }
             if (e.Tool.Key == "CashInOut" || e.Tool.Key == "CashInOutReport")
             {
@@ -6026,6 +6033,7 @@ namespace PosBranch_Win
                             else if (formTypeName == "FrmGeneralLedger" || tabTextClean == "General Ledger Statement" || tabTextClean == "General Ledger") matchedToolKey = "GeneralLedger";
                             else if (formTypeName == "FrmDailyFinancialMovement" || tabTextClean == "Daily Financial Movement") matchedToolKey = "DailyFinancialMovement";
                             else if (formTypeName == "FrmDayBook" || tabTextClean == "Day Book") matchedToolKey = "DayBook";
+                            else if (formTypeName == "frmAllTransactionsReport" || tabTextClean == "All Transactions Summary") matchedToolKey = "AllTransactionsReport";
                             else if (formTypeName == "FrmBankReconciliation" || tabTextClean == "Bank Reconciliation") matchedToolKey = "BankReconciliation";
                             else if (formTypeName == "FrmBankStatementReport" || tabTextClean == "Bank Statement") matchedToolKey = "BankStatementReport";
                             else if (formTypeName == "FrmDebitNote" || tabTextClean == "DebitNote") matchedToolKey = "DebitNote";
@@ -7343,7 +7351,8 @@ namespace PosBranch_Win
                     keyToExecute == "DeletionAuditReport" ||
                     keyToExecute == "InputGSTReport" ||
                     keyToExecute == "OutputGSTReport" ||
-                    keyToExecute == "GovtGSTReturnReport")
+                    keyToExecute == "GovtGSTReturnReport" ||
+                    keyToExecute == "AllTransactionsReport")
                 {
                     Infragistics.Win.UltraWinToolbars.ToolBase toolToExecute;
 
