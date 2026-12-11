@@ -6,6 +6,7 @@ using Repository.ReportRepository;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Data;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
@@ -58,6 +59,7 @@ namespace PosBranch_Win.Reports.InventoryReport
         private readonly Dictionary<string, string> _columnAggregations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> summaryDefaultNumericColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
+            "ItemCount",
             "SystemStock",
             "PhysicalStock",
             "QtyDifference",
@@ -67,6 +69,11 @@ namespace PosBranch_Win.Reports.InventoryReport
             "AdjustmentValue"
         };
 
+        private Infragistics.Win.Misc.UltraLabel lblViewMode;
+        private Infragistics.Win.UltraWinEditors.UltraComboEditor comboViewMode;
+        private Infragistics.Win.Misc.UltraButton btnExpandCollapse;
+        private bool _allExpanded;
+
         // ─── Column Chooser & Drag-Down to Hide State ────────────────────────────────
         private ListBox columnChooserListBox;
         private Form columnChooserForm;
@@ -75,8 +82,16 @@ namespace PosBranch_Win.Reports.InventoryReport
         private Point headerDragStartPoint;
         private readonly System.Windows.Forms.ToolTip headerToolTip = new System.Windows.Forms.ToolTip();
         private readonly HashSet<string> userHiddenColumnKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> userHiddenColumnKeysAdjWise = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static readonly Cursor blackXCursor = CreateBlackXCursor();
         private ReportColumnFilterManager _filterManager;
+
+        private bool IsStockAdjWise =>
+            string.Equals(Convert.ToString(comboViewMode?.Value), "StockAdjWise", StringComparison.OrdinalIgnoreCase);
+
+        private string CurrentLayoutKey => IsStockAdjWise ? "StockAdjustmentReport_AdjWise" : "StockAdjustmentReport";
+
+        private HashSet<string> CurrentHiddenColumnKeys => IsStockAdjWise ? userHiddenColumnKeysAdjWise : userHiddenColumnKeys;
 
         public frmStockAdjustmentReport()
         {
@@ -97,15 +112,21 @@ namespace PosBranch_Win.Reports.InventoryReport
         private void InitializeForm()
         {
             ReportGridLayoutHelper.LoadHiddenColumns("StockAdjustmentReport", userHiddenColumnKeys);
+            ReportGridLayoutHelper.LoadHiddenColumns("StockAdjustmentReport_AdjWise", userHiddenColumnKeysAdjWise);
             lblPeriod = new Infragistics.Win.Misc.UltraLabel();
             comboPeriod = new Infragistics.Win.UltraWinEditors.UltraComboEditor();
+            lblViewMode = new Infragistics.Win.Misc.UltraLabel();
+            comboViewMode = new Infragistics.Win.UltraWinEditors.UltraComboEditor();
+            btnExpandCollapse = new Infragistics.Win.Misc.UltraButton();
 
+            panelFilters.Height = 82;
+
+            lblPeriod.AutoSize = true;
             lblPeriod.Text = "Period:";
-            lblPeriod.Location = new Point(12, 20);
-            lblPeriod.Size = new Size(45, 20);
+            lblPeriod.Location = new Point(12, 14);
 
-            comboPeriod.Location = new Point(58, 16);
-            comboPeriod.Size = new Size(95, 25);
+            comboPeriod.Location = new Point(62, 10);
+            comboPeriod.Size = new Size(115, 25);
             comboPeriod.DropDownStyle = Infragistics.Win.DropDownStyle.DropDownList;
 
             comboPeriod.Items.Clear();
@@ -123,52 +144,84 @@ namespace PosBranch_Win.Reports.InventoryReport
             comboPeriod.Items.Add("This Financial Year", "This Financial Year");
             comboPeriod.Items.Add("Custom Range", "Custom Range");
 
+            lblFromDate.AutoSize = true;
             lblFromDate.Text = "From:";
-            lblFromDate.Location = new Point(158, 20);
-            lblFromDate.Size = new Size(38, 20);
+            lblFromDate.Location = new Point(188, 14);
 
-            dtpFromDate.Location = new Point(198, 16);
-            dtpFromDate.Size = new Size(100, 25);
+            dtpFromDate.Location = new Point(230, 10);
+            dtpFromDate.Size = new Size(102, 25);
 
+            lblToDate.AutoSize = true;
             lblToDate.Text = "To:";
-            lblToDate.Location = new Point(303, 20);
-            lblToDate.Size = new Size(24, 20);
+            lblToDate.Location = new Point(342, 14);
 
-            dtpToDate.Location = new Point(329, 16);
-            dtpToDate.Size = new Size(100, 25);
+            dtpToDate.Location = new Point(368, 10);
+            dtpToDate.Size = new Size(102, 25);
 
+            lblType.AutoSize = true;
             lblType.Text = "Type:";
-            lblType.Location = new Point(434, 20);
-            lblType.Size = new Size(36, 20);
+            lblType.Location = new Point(480, 14);
 
-            comboType.Location = new Point(472, 16);
-            comboType.Size = new Size(90, 25);
+            comboType.Location = new Point(518, 10);
+            comboType.Size = new Size(92, 25);
 
+            lblViewMode.AutoSize = true;
+            lblViewMode.Text = "View:";
+            lblViewMode.Location = new Point(620, 14);
+
+            comboViewMode.Location = new Point(658, 10);
+            comboViewMode.Size = new Size(125, 25);
+            comboViewMode.DropDownStyle = Infragistics.Win.DropDownStyle.DropDownList;
+            comboViewMode.Items.Clear();
+            comboViewMode.Items.Add("StockAdjWise", "Stock Adj Wise");
+            comboViewMode.Items.Add("ItemWise", "Item Wise");
+            comboViewMode.Value = "StockAdjWise";
+            comboViewMode.ValueChanged += (s, e) =>
+            {
+                if (_isInitializing) return;
+                _allExpanded = false;
+                UpdateExpandCollapseButtonState();
+                FilterFetchedRows();
+            };
+
+            lblSearch.AutoSize = true;
             lblSearch.Text = "Search:";
-            lblSearch.Location = new Point(567, 20);
-            lblSearch.Size = new Size(48, 20);
+            lblSearch.Location = new Point(794, 14);
 
-            txtSearch.Location = new Point(617, 16);
-            txtSearch.Size = new Size(110, 25);
+            txtSearch.Location = new Point(846, 10);
+            txtSearch.Size = new Size(210, 25);
 
             btnSearch.Text = "Search (F5)";
-            btnSearch.Location = new Point(735, 15);
-            btnSearch.Size = new Size(95, 27);
+            btnSearch.Location = new Point(12, 44);
+            btnSearch.Size = new Size(100, 28);
 
-            btnReset.Location = new Point(836, 15);
-            btnReset.Size = new Size(68, 27);
+            btnReset.Text = "Reset";
+            btnReset.Location = new Point(118, 44);
+            btnReset.Size = new Size(76, 28);
 
-            btnExport.Location = new Point(910, 15);
-            btnExport.Size = new Size(105, 27);
+            btnExport.Text = "Export (Ctrl+E)";
+            btnExport.Location = new Point(200, 44);
+            btnExport.Size = new Size(116, 28);
 
-            btnPrint.Location = new Point(1021, 15);
-            btnPrint.Size = new Size(98, 27);
+            btnPrint.Text = "Print (Ctrl+P)";
+            btnPrint.Location = new Point(322, 44);
+            btnPrint.Size = new Size(108, 28);
 
-            btnClose.Location = new Point(1125, 15);
-            btnClose.Size = new Size(68, 27);
+            btnExpandCollapse.Text = "Expand All (+)";
+            btnExpandCollapse.Location = new Point(436, 44);
+            btnExpandCollapse.Size = new Size(108, 28);
+            btnExpandCollapse.Click += BtnExpandCollapse_Click;
+
+            btnClose.Text = "Close";
+            btnClose.Location = new Point(550, 44);
+            btnClose.Size = new Size(76, 28);
 
             panelFilters.ClientArea.Controls.Add(lblPeriod);
             panelFilters.ClientArea.Controls.Add(comboPeriod);
+            panelFilters.ClientArea.Controls.Add(lblViewMode);
+            panelFilters.ClientArea.Controls.Add(comboViewMode);
+            panelFilters.ClientArea.Controls.Add(btnExpandCollapse);
+            UpdateExpandCollapseButtonState();
 
             comboPeriod.ValueChanged += ComboPeriod_ValueChanged;
             dtpFromDate.ValueChanged += (s, e) => { if (!_isInitializing && !_isUpdatingDates && comboPeriod.Value?.ToString() == "Custom Range") FetchFromDatabase(); };
@@ -198,10 +251,10 @@ namespace PosBranch_Win.Reports.InventoryReport
             gridReport.AfterColPosChanged += (s, e) =>
             {
                 CreateFooterCells();
-            _filterManager?.UpdateHeaderFilterIcons();
+                _filterManager?.UpdateHeaderFilterIcons();
                 UpdateFooterCellPositions();
                 UpdateFooterValues();
-                ReportGridLayoutHelper.SaveLayout("StockAdjustmentReport", gridReport, userHiddenColumnKeys);
+                ReportGridLayoutHelper.SaveLayout(CurrentLayoutKey, gridReport, CurrentHiddenColumnKeys);
             };
             gridReport.AfterColRegionScroll += (s, e) => UpdateFooterCellPositions();
             gridReport.AfterRowRegionScroll += (s, e) => UpdateFooterCellPositions();
@@ -237,7 +290,7 @@ namespace PosBranch_Win.Reports.InventoryReport
             {
                 if (_searchWorker != null && _searchWorker.IsBusy)
                     _searchWorker.CancelAsync();
-                ReportGridLayoutHelper.SaveLayout("StockAdjustmentReport", gridReport, userHiddenColumnKeys);
+                ReportGridLayoutHelper.SaveLayout(CurrentLayoutKey, gridReport, CurrentHiddenColumnKeys);
                 if (columnChooserForm != null && !columnChooserForm.IsDisposed)
                 {
                     columnChooserForm.Dispose();
@@ -463,11 +516,13 @@ namespace PosBranch_Win.Reports.InventoryReport
             StyleLabel(lblFromDate);
             StyleLabel(lblToDate);
             StyleLabel(lblType);
+            StyleLabel(lblViewMode);
             StyleLabel(lblSearch);
 
             // Style Inputs
             StyleFilterCombo(comboPeriod);
             StyleFilterCombo(comboType);
+            StyleFilterCombo(comboViewMode);
             StyleTextEditor(txtSearch);
         }
 
@@ -516,6 +571,7 @@ namespace PosBranch_Win.Reports.InventoryReport
             ApplyButtonStyle(btnReset);
             ApplyButtonStyle(btnExport);
             ApplyButtonStyle(btnPrint);
+            ApplyButtonStyle(btnExpandCollapse);
             ApplyButtonStyle(btnClose);
         }
 
@@ -680,31 +736,84 @@ namespace PosBranch_Win.Reports.InventoryReport
             e.Layout.ScrollBounds = ScrollBounds.ScrollToFill;
             e.Layout.MaxColScrollRegions = 1;
             e.Layout.MaxRowScrollRegions = 1;
-            UltraGridBand band = e.Layout.Bands[0];
 
+            bool isHierarchical = IsStockAdjWise && e.Layout.Bands.Count > 1;
+            e.Layout.ViewStyleBand = isHierarchical ? ViewStyleBand.Vertical : ViewStyleBand.Horizontal;
+            e.Layout.Override.ExpansionIndicator = isHierarchical
+                ? ShowExpansionIndicator.CheckOnDisplay
+                : ShowExpansionIndicator.Never;
+
+            UltraGridBand band = e.Layout.Bands[0];
             foreach (UltraGridColumn column in band.Columns)
             {
                 column.Hidden = true;
                 column.ExcludeFromColumnChooser = ExcludeFromColumnChooser.True;
             }
 
-            ConfigureColumn(band, "SlNo", "S.No", 55, HAlign.Center, 0, "N0");
-            ConfigureColumn(band, "StockAdjustmentNo", "Adj No", 85, HAlign.Center, 1, "N0");
-            ConfigureColumn(band, "StockAdjustmentDate", "Date", 105, HAlign.Center, 2, "dd-MM-yyyy");
-            ConfigureColumn(band, "AdjustmentType", "Type", 95, HAlign.Center, 3, null);
-            ConfigureColumn(band, "Barcode", "Barcode", 110, HAlign.Left, 4, null);
-            ConfigureColumn(band, "ItemName", "Item", 220, HAlign.Left, 5, null);
-            ConfigureColumn(band, "UnitName", "Unit", 70, HAlign.Center, 6, null);
-            ConfigureColumn(band, "SystemStock", "System Stock", 105, HAlign.Right, 7, "N2");
-            ConfigureColumn(band, "PhysicalStock", "Physical Stock", 110, HAlign.Right, 8, "N2");
-            ConfigureColumn(band, "QtyDifference", "Diff Qty", 95, HAlign.Right, 9, "N2");
-            ConfigureColumn(band, "Cost", "Cost", 90, HAlign.Right, 10, "N2");
-            ConfigureColumn(band, "AdjustmentValue", "Value", 100, HAlign.Right, 11, "N2");
-            ConfigureColumn(band, "Reason", "Reason", 160, HAlign.Left, 12, null);
-            ConfigureColumn(band, "LedgerName", "Ledger", 130, HAlign.Left, 13, null);
-            ConfigureColumn(band, "UserName", "User", 95, HAlign.Left, 14, null);
+            if (isHierarchical)
+            {
+                ConfigureColumn(band, "SlNo", "S.No", 55, HAlign.Center, 0, "N0");
+                ConfigureColumn(band, "StockAdjustmentNo", "Adj No", 85, HAlign.Center, 1, "N0");
+                ConfigureColumn(band, "StockAdjustmentDate", "Date", 105, HAlign.Center, 2, "dd-MM-yyyy");
+                ConfigureColumn(band, "AdjustmentType", "Type", 95, HAlign.Center, 3, null);
+                ConfigureColumn(band, "ItemCount", "Items", 65, HAlign.Center, 4, "N0");
+                ConfigureColumn(band, "StockInQty", "Stock IN", 95, HAlign.Right, 5, "N2");
+                ConfigureColumn(band, "StockOutQty", "Stock OUT", 95, HAlign.Right, 6, "N2");
+                ConfigureColumn(band, "QtyDifference", "Net Diff Qty", 95, HAlign.Right, 7, "N2");
+                ConfigureColumn(band, "AdjustmentValue", "Total Value", 110, HAlign.Right, 8, "N2");
+                ConfigureColumn(band, "LedgerName", "Ledger", 140, HAlign.Left, 9, null);
+                ConfigureColumn(band, "UserName", "User", 95, HAlign.Left, 10, null);
+                ConfigureColumn(band, "Reason", "Reason / Comments", 190, HAlign.Left, 11, null);
 
-            ReportGridLayoutHelper.ApplySavedLayout("StockAdjustmentReport", gridReport, userHiddenColumnKeys);
+                UltraGridBand childBand = e.Layout.Bands[1];
+                childBand.Override.AllowColMoving = AllowColMoving.WithinBand;
+                childBand.Override.AllowColSizing = AllowColSizing.Free;
+                childBand.Override.RowSelectors = DefaultableBoolean.False;
+                childBand.Override.HeaderAppearance.BackColor = Color.FromArgb(120, 170, 224);
+                childBand.Override.HeaderAppearance.BackColor2 = Color.FromArgb(95, 146, 205);
+                childBand.Override.HeaderAppearance.BackGradientStyle = GradientStyle.Vertical;
+                childBand.Override.HeaderAppearance.ForeColor = Color.White;
+                childBand.Override.RowAppearance.BackColor = Color.FromArgb(248, 252, 255);
+                childBand.Override.RowAlternateAppearance.BackColor = Color.FromArgb(238, 246, 255);
+
+                foreach (UltraGridColumn column in childBand.Columns)
+                {
+                    column.Hidden = true;
+                    column.ExcludeFromColumnChooser = ExcludeFromColumnChooser.True;
+                }
+
+                ConfigureChildColumn(childBand, "SlNo", "Item #", 55, HAlign.Center, 0, "N0");
+                ConfigureChildColumn(childBand, "Barcode", "Barcode", 110, HAlign.Left, 1, null);
+                ConfigureChildColumn(childBand, "ItemName", "Item Name", 230, HAlign.Left, 2, null);
+                ConfigureChildColumn(childBand, "UnitName", "Unit", 70, HAlign.Center, 3, null);
+                ConfigureChildColumn(childBand, "AdjustmentType", "Type", 90, HAlign.Center, 4, null);
+                ConfigureChildColumn(childBand, "SystemStock", "System Stock", 100, HAlign.Right, 5, "N2");
+                ConfigureChildColumn(childBand, "PhysicalStock", "Physical Stock", 105, HAlign.Right, 6, "N2");
+                ConfigureChildColumn(childBand, "QtyDifference", "Diff Qty", 90, HAlign.Right, 7, "N2");
+                ConfigureChildColumn(childBand, "Cost", "Cost", 85, HAlign.Right, 8, "N2");
+                ConfigureChildColumn(childBand, "AdjustmentValue", "Value", 100, HAlign.Right, 9, "N2");
+                ConfigureChildColumn(childBand, "Reason", "Reason", 160, HAlign.Left, 10, null);
+            }
+            else
+            {
+                ConfigureColumn(band, "SlNo", "S.No", 55, HAlign.Center, 0, "N0");
+                ConfigureColumn(band, "StockAdjustmentNo", "Adj No", 85, HAlign.Center, 1, "N0");
+                ConfigureColumn(band, "StockAdjustmentDate", "Date", 105, HAlign.Center, 2, "dd-MM-yyyy");
+                ConfigureColumn(band, "AdjustmentType", "Type", 95, HAlign.Center, 3, null);
+                ConfigureColumn(band, "Barcode", "Barcode", 110, HAlign.Left, 4, null);
+                ConfigureColumn(band, "ItemName", "Item", 220, HAlign.Left, 5, null);
+                ConfigureColumn(band, "UnitName", "Unit", 70, HAlign.Center, 6, null);
+                ConfigureColumn(band, "SystemStock", "System Stock", 105, HAlign.Right, 7, "N2");
+                ConfigureColumn(band, "PhysicalStock", "Physical Stock", 110, HAlign.Right, 8, "N2");
+                ConfigureColumn(band, "QtyDifference", "Diff Qty", 95, HAlign.Right, 9, "N2");
+                ConfigureColumn(band, "Cost", "Cost", 90, HAlign.Right, 10, "N2");
+                ConfigureColumn(band, "AdjustmentValue", "Value", 100, HAlign.Right, 11, "N2");
+                ConfigureColumn(band, "Reason", "Reason", 160, HAlign.Left, 12, null);
+                ConfigureColumn(band, "LedgerName", "Ledger", 130, HAlign.Left, 13, null);
+                ConfigureColumn(band, "UserName", "User", 95, HAlign.Left, 14, null);
+            }
+
+            ReportGridLayoutHelper.ApplySavedLayout(CurrentLayoutKey, gridReport, CurrentHiddenColumnKeys);
             if (columnChooserForm != null && columnChooserForm.Visible)
             {
                 PopulateColumnChooserListBox();
@@ -721,7 +830,20 @@ namespace PosBranch_Win.Reports.InventoryReport
             if (!band.Columns.Exists(key)) return;
             UltraGridColumn column = band.Columns[key];
             column.ExcludeFromColumnChooser = ExcludeFromColumnChooser.False;
-            column.Hidden = userHiddenColumnKeys.Contains(key);
+            column.Hidden = CurrentHiddenColumnKeys.Contains(key);
+            column.Header.Caption = caption;
+            column.Width = width;
+            column.CellAppearance.TextHAlign = align;
+            column.Header.VisiblePosition = position;
+            if (!string.IsNullOrEmpty(format))
+                column.Format = format;
+        }
+
+        private static void ConfigureChildColumn(UltraGridBand band, string key, string caption, int width, HAlign align, int position, string format)
+        {
+            if (!band.Columns.Exists(key)) return;
+            UltraGridColumn column = band.Columns[key];
+            column.Hidden = false;
             column.Header.Caption = caption;
             column.Width = width;
             column.CellAppearance.TextHAlign = align;
@@ -744,6 +866,11 @@ namespace PosBranch_Win.Reports.InventoryReport
                 else if (type == "Stock OUT")
                 {
                     e.Row.Cells["AdjustmentType"].Appearance.ForeColor = Color.FromArgb(198, 40, 40);
+                    e.Row.Cells["AdjustmentType"].Appearance.FontData.Bold = DefaultableBoolean.True;
+                }
+                else if (type == "Mixed")
+                {
+                    e.Row.Cells["AdjustmentType"].Appearance.ForeColor = Color.FromArgb(180, 83, 9);
                     e.Row.Cells["AdjustmentType"].Appearance.FontData.Bold = DefaultableBoolean.True;
                 }
             }
@@ -924,13 +1051,13 @@ namespace PosBranch_Win.Reports.InventoryReport
         private void HideColumn(UltraGridColumn col)
         {
             if (col == null) return;
-            userHiddenColumnKeys.Add(col.Key);
+            CurrentHiddenColumnKeys.Add(col.Key);
             col.Hidden = true;
             CreateFooterCells();
             _filterManager?.UpdateHeaderFilterIcons();
             UpdateFooterCellPositions();
             UpdateFooterValues();
-            ReportGridLayoutHelper.SaveLayout("StockAdjustmentReport", gridReport, userHiddenColumnKeys);
+            ReportGridLayoutHelper.SaveLayout(CurrentLayoutKey, gridReport, CurrentHiddenColumnKeys);
             if (columnChooserForm != null && columnChooserForm.Visible)
             {
                 PopulateColumnChooserListBox();
@@ -1054,7 +1181,7 @@ namespace PosBranch_Win.Reports.InventoryReport
 
         private void UnhideColumn(string columnKey, int? targetVisiblePosition = null)
         {
-            userHiddenColumnKeys.Remove(columnKey);
+            CurrentHiddenColumnKeys.Remove(columnKey);
             if (gridReport.DisplayLayout.Bands.Count > 0 && gridReport.DisplayLayout.Bands[0].Columns.Exists(columnKey))
             {
                 UltraGridColumn col = gridReport.DisplayLayout.Bands[0].Columns[columnKey];
@@ -1064,17 +1191,17 @@ namespace PosBranch_Win.Reports.InventoryReport
                     col.Header.VisiblePosition = targetVisiblePosition.Value;
                 }
                 CreateFooterCells();
-            _filterManager?.UpdateHeaderFilterIcons();
+                _filterManager?.UpdateHeaderFilterIcons();
                 UpdateFooterCellPositions();
                 UpdateFooterValues();
-                ReportGridLayoutHelper.SaveLayout("StockAdjustmentReport", gridReport, userHiddenColumnKeys);
+                ReportGridLayoutHelper.SaveLayout(CurrentLayoutKey, gridReport, CurrentHiddenColumnKeys);
                 PopulateColumnChooserListBox();
             }
         }
 
         private void UnhideAllColumns()
         {
-            userHiddenColumnKeys.Clear();
+            CurrentHiddenColumnKeys.Clear();
             if (gridReport.DisplayLayout.Bands.Count == 0) return;
             UltraGridBand band = gridReport.DisplayLayout.Bands[0];
             foreach (UltraGridColumn col in band.Columns)
@@ -1088,7 +1215,7 @@ namespace PosBranch_Win.Reports.InventoryReport
             _filterManager?.UpdateHeaderFilterIcons();
             UpdateFooterCellPositions();
             UpdateFooterValues();
-            ReportGridLayoutHelper.SaveLayout("StockAdjustmentReport", gridReport, userHiddenColumnKeys);
+            ReportGridLayoutHelper.SaveLayout(CurrentLayoutKey, gridReport, CurrentHiddenColumnKeys);
             PopulateColumnChooserListBox();
         }
 
@@ -1228,17 +1355,16 @@ namespace PosBranch_Win.Reports.InventoryReport
                 if (column.Hidden)
                     continue;
 
-                ContentAlignment align = ContentAlignment.MiddleCenter;
-                // align middle
-
-
-
+                ContentAlignment align = column.CellAppearance.TextHAlign == HAlign.Right
+                    ? ContentAlignment.MiddleRight
+                    : (column.CellAppearance.TextHAlign == HAlign.Left ? ContentAlignment.MiddleLeft : ContentAlignment.MiddleCenter);
 
                 Label footerLabel = new Label
                 {
                     Name = "footer_" + column.Key,
                     Text = string.Empty,
                     TextAlign = align,
+                    Padding = column.CellAppearance.TextHAlign == HAlign.Right ? new Padding(0, 0, 4, 0) : Padding.Empty,
                     BackColor = GridHeaderBlue,
                     BorderStyle = BorderStyle.None,
                     AutoSize = false,
@@ -1663,6 +1789,20 @@ namespace PosBranch_Win.Reports.InventoryReport
             {
                 filtered = _allRows;
             }
+            else if (IsStockAdjWise)
+            {
+                var matchingIds = new HashSet<int>(_allRows.Where(r =>
+                    (r.ItemName != null && r.ItemName.ToLower().Contains(searchVal)) ||
+                    (r.Barcode != null && r.Barcode.ToLower().Contains(searchVal)) ||
+                    (r.Reason != null && r.Reason.ToLower().Contains(searchVal)) ||
+                    (r.Comments != null && r.Comments.ToLower().Contains(searchVal)) ||
+                    (r.LedgerName != null && r.LedgerName.ToLower().Contains(searchVal)) ||
+                    (r.UserName != null && r.UserName.ToLower().Contains(searchVal)) ||
+                    r.StockAdjustmentNo.ToString().Contains(searchVal)
+                ).Select(r => r.StockAdjustmentId));
+
+                filtered = _allRows.Where(r => matchingIds.Contains(r.StockAdjustmentId)).ToList();
+            }
             else
             {
                 filtered = _allRows.Where(r =>
@@ -1675,14 +1815,155 @@ namespace PosBranch_Win.Reports.InventoryReport
                 ).ToList();
             }
 
-            gridReport.DataSource = filtered;
+            if (IsStockAdjWise)
+            {
+                DataSet ds = BuildStockAdjWiseDataSet(filtered);
+                gridReport.DataSource = ds;
+                gridReport.DataMember = "StockAdjustments";
+                if (_allExpanded)
+                {
+                    gridReport.Rows.ExpandAll(true);
+                }
+                lblStatus.Text = $"Ready | Found {ds.Tables["StockAdjustments"].Rows.Count} adjustments ({filtered.Count} items).";
+            }
+            else
+            {
+                gridReport.DataMember = string.Empty;
+                gridReport.DataSource = filtered;
+                lblStatus.Text = $"Ready | Found {filtered.Count} records.";
+            }
+
             _filterManager?.ClearFilters();
             CalculateSummaryValues(filtered);
             CreateFooterCells();
             _filterManager?.UpdateHeaderFilterIcons();
             UpdateFooterCellPositions();
             UpdateFooterValues(filtered);
-            lblStatus.Text = $"Ready | Found {filtered.Count} records.";
+            UpdateExpandCollapseButtonState();
+        }
+
+        private DataSet BuildStockAdjWiseDataSet(List<StockAdjustmentReportRow> rows)
+        {
+            DataSet ds = new DataSet();
+
+            DataTable master = new DataTable("StockAdjustments");
+            master.Columns.Add("SlNo", typeof(long));
+            master.Columns.Add("StockAdjustmentId", typeof(int));
+            master.Columns.Add("StockAdjustmentNo", typeof(int));
+            master.Columns.Add("StockAdjustmentDate", typeof(DateTime));
+            master.Columns.Add("AdjustmentType", typeof(string));
+            master.Columns.Add("ItemCount", typeof(int));
+            master.Columns.Add("StockInQty", typeof(decimal));
+            master.Columns.Add("StockOutQty", typeof(decimal));
+            master.Columns.Add("QtyDifference", typeof(decimal));
+            master.Columns.Add("AdjustmentValue", typeof(decimal));
+            master.Columns.Add("LedgerName", typeof(string));
+            master.Columns.Add("UserName", typeof(string));
+            master.Columns.Add("Reason", typeof(string));
+            master.Columns.Add("Comments", typeof(string));
+
+            DataTable detail = new DataTable("StockAdjustmentItems");
+            detail.Columns.Add("StockAdjustmentId", typeof(int));
+            detail.Columns.Add("SlNo", typeof(long));
+            detail.Columns.Add("Barcode", typeof(string));
+            detail.Columns.Add("ItemName", typeof(string));
+            detail.Columns.Add("UnitName", typeof(string));
+            detail.Columns.Add("AdjustmentType", typeof(string));
+            detail.Columns.Add("SystemStock", typeof(decimal));
+            detail.Columns.Add("PhysicalStock", typeof(decimal));
+            detail.Columns.Add("QtyDifference", typeof(decimal));
+            detail.Columns.Add("Cost", typeof(decimal));
+            detail.Columns.Add("AdjustmentValue", typeof(decimal));
+            detail.Columns.Add("Reason", typeof(string));
+
+            var groups = rows
+                .GroupBy(r => r.StockAdjustmentId)
+                .OrderByDescending(g => g.First().StockAdjustmentDate)
+                .ThenByDescending(g => g.First().StockAdjustmentNo);
+
+            long masterSl = 0;
+            foreach (var group in groups)
+            {
+                masterSl++;
+                StockAdjustmentReportRow first = group.First();
+                bool hasIn = group.Any(x => x.QtyDifference >= 0);
+                bool hasOut = group.Any(x => x.QtyDifference < 0);
+                string adjType = hasIn && hasOut ? "Mixed" : (hasOut ? "Stock OUT" : "Stock IN");
+
+                string masterReason = !string.IsNullOrWhiteSpace(first.Comments)
+                    ? first.Comments
+                    : group.Select(x => x.Reason).FirstOrDefault(r => !string.IsNullOrWhiteSpace(r)) ?? string.Empty;
+
+                master.Rows.Add(
+                    masterSl,
+                    first.StockAdjustmentId,
+                    first.StockAdjustmentNo,
+                    first.StockAdjustmentDate,
+                    adjType,
+                    group.Count(),
+                    group.Sum(x => x.StockInQty),
+                    group.Sum(x => x.StockOutQty),
+                    group.Sum(x => x.QtyDifference),
+                    group.Sum(x => x.AdjustmentValue),
+                    first.LedgerName ?? string.Empty,
+                    first.UserName ?? string.Empty,
+                    masterReason,
+                    first.Comments ?? string.Empty
+                );
+
+                long itemSl = 0;
+                foreach (StockAdjustmentReportRow item in group)
+                {
+                    itemSl++;
+                    detail.Rows.Add(
+                        item.StockAdjustmentId,
+                        itemSl,
+                        item.Barcode ?? string.Empty,
+                        item.ItemName ?? string.Empty,
+                        item.UnitName ?? string.Empty,
+                        item.AdjustmentType ?? string.Empty,
+                        item.SystemStock,
+                        item.PhysicalStock,
+                        item.QtyDifference,
+                        item.Cost,
+                        item.AdjustmentValue,
+                        item.Reason ?? string.Empty
+                    );
+                }
+            }
+
+            ds.Tables.Add(master);
+            ds.Tables.Add(detail);
+            ds.Relations.Add(
+                "AdjustmentItems",
+                master.Columns["StockAdjustmentId"],
+                detail.Columns["StockAdjustmentId"],
+                false);
+
+            return ds;
+        }
+
+        private void BtnExpandCollapse_Click(object sender, EventArgs e)
+        {
+            if (!IsStockAdjWise || gridReport.Rows == null || gridReport.Rows.Count == 0)
+                return;
+
+            _allExpanded = !_allExpanded;
+            if (_allExpanded)
+                gridReport.Rows.ExpandAll(true);
+            else
+                gridReport.Rows.CollapseAll(true);
+
+            UpdateExpandCollapseButtonState();
+        }
+
+        private void UpdateExpandCollapseButtonState()
+        {
+            if (btnExpandCollapse == null) return;
+            bool visible = IsStockAdjWise;
+            btnExpandCollapse.Visible = visible;
+            btnExpandCollapse.Enabled = visible && gridReport.Rows != null && gridReport.Rows.Count > 0;
+            btnExpandCollapse.Text = _allExpanded ? "Collapse All (-)" : "Expand All (+)";
         }
 
         private void CalculateSummaryValues(List<StockAdjustmentReportRow> items)
@@ -1709,8 +1990,7 @@ namespace PosBranch_Win.Reports.InventoryReport
 
         private void BtnExport_Click(object sender, EventArgs e)
         {
-            List<StockAdjustmentReportRow> rows = gridReport.DataSource as List<StockAdjustmentReportRow>;
-            if (rows == null || rows.Count == 0)
+            if (gridReport.Rows == null || gridReport.Rows.Count == 0)
             {
                 MessageBox.Show("No data to export.", "Export", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
@@ -1727,47 +2007,113 @@ namespace PosBranch_Win.Reports.InventoryReport
 
                     if (ReportPdfExporter.CheckAndExportPdf(saveDlg, gridReport, "Stock Adjustment Report")) return;
                     StringBuilder sb = new StringBuilder();
-                    sb.AppendLine("S.No,Adj No,Date,Type,Barcode,Item Name,Unit,System Stock,Physical Stock,Diff Qty,Cost,Value,Reason,Ledger,User");
 
-                    foreach (StockAdjustmentReportRow r in GetVisibleDataRows().Select(row => row.ListObject as StockAdjustmentReportRow).Where(x => x != null))
+                    if (IsStockAdjWise)
                     {
+                        sb.AppendLine("S.No,Adj No,Date,Type,Items,Stock IN,Stock OUT,Net Diff Qty,Total Value,Ledger,User,Reason,Barcode,Item Name,Unit,System Stock,Physical Stock,Item Diff Qty,Cost,Item Value");
+                        decimal totalIn = 0m, totalOut = 0m, totalDiff = 0m, totalVal = 0m;
+
+                        foreach (UltraGridRow masterRow in GetVisibleDataRows())
+                        {
+                            decimal mIn = GetNumericValue(masterRow.Cells["StockInQty"].Value) ?? 0m;
+                            decimal mOut = GetNumericValue(masterRow.Cells["StockOutQty"].Value) ?? 0m;
+                            decimal mDiff = GetNumericValue(masterRow.Cells["QtyDifference"].Value) ?? 0m;
+                            decimal mVal = GetNumericValue(masterRow.Cells["AdjustmentValue"].Value) ?? 0m;
+                            totalIn += mIn;
+                            totalOut += mOut;
+                            totalDiff += mDiff;
+                            totalVal += mVal;
+
+                            string adjNo = Convert.ToString(masterRow.Cells["StockAdjustmentNo"].Value);
+                            string adjDate = masterRow.Cells["StockAdjustmentDate"].Value is DateTime dt
+                                ? dt.ToString("dd-MM-yyyy")
+                                : Convert.ToString(masterRow.Cells["StockAdjustmentDate"].Value);
+
+                            sb.AppendLine(string.Join(",",
+                                CsvCell(Convert.ToString(masterRow.Cells["SlNo"].Value)),
+                                CsvCell(adjNo),
+                                CsvCell(adjDate),
+                                CsvCell(Convert.ToString(masterRow.Cells["AdjustmentType"].Value)),
+                                CsvCell(Convert.ToString(masterRow.Cells["ItemCount"].Value)),
+                                mIn.ToString("F2"),
+                                mOut.ToString("F2"),
+                                mDiff.ToString("F2"),
+                                mVal.ToString("F2"),
+                                CsvCell(Convert.ToString(masterRow.Cells["LedgerName"].Value)),
+                                CsvCell(Convert.ToString(masterRow.Cells["UserName"].Value)),
+                                CsvCell(Convert.ToString(masterRow.Cells["Reason"].Value)),
+                                "", "", "", "", "", "", "", ""
+                            ));
+
+                            if (masterRow.ChildBands != null && masterRow.ChildBands.Count > 0)
+                            {
+                                foreach (UltraGridRow childRow in masterRow.ChildBands[0].Rows)
+                                {
+                                    if (!childRow.IsDataRow || childRow.IsFilteredOut || childRow.Hidden) continue;
+                                    sb.AppendLine(string.Join(",",
+                                        "",
+                                        CsvCell(adjNo),
+                                        "",
+                                        CsvCell(Convert.ToString(childRow.Cells["AdjustmentType"].Value)),
+                                        "", "", "", "", "", "", "",
+                                        CsvCell(Convert.ToString(childRow.Cells["Reason"].Value)),
+                                        CsvCell(Convert.ToString(childRow.Cells["Barcode"].Value)),
+                                        CsvCell(Convert.ToString(childRow.Cells["ItemName"].Value)),
+                                        CsvCell(Convert.ToString(childRow.Cells["UnitName"].Value)),
+                                        (GetNumericValue(childRow.Cells["SystemStock"].Value) ?? 0m).ToString("F2"),
+                                        (GetNumericValue(childRow.Cells["PhysicalStock"].Value) ?? 0m).ToString("F2"),
+                                        (GetNumericValue(childRow.Cells["QtyDifference"].Value) ?? 0m).ToString("F2"),
+                                        (GetNumericValue(childRow.Cells["Cost"].Value) ?? 0m).ToString("F2"),
+                                        (GetNumericValue(childRow.Cells["AdjustmentValue"].Value) ?? 0m).ToString("F2")
+                                    ));
+                                }
+                            }
+                        }
+
+                        sb.AppendLine();
                         sb.AppendLine(string.Join(",",
-                            CsvCell(r.SlNo.ToString()),
-                            CsvCell(r.StockAdjustmentNo.ToString()),
-                            CsvCell(r.StockAdjustmentDate.ToString("dd-MM-yyyy")),
-                            CsvCell(r.AdjustmentType),
-                            CsvCell(r.Barcode),
-                            CsvCell(r.ItemName),
-                            CsvCell(r.UnitName),
-                            r.SystemStock.ToString("F2"),
-                            r.PhysicalStock.ToString("F2"),
-                            r.QtyDifference.ToString("F2"),
-                            r.Cost.ToString("F2"),
-                            r.AdjustmentValue.ToString("F2"),
-                            CsvCell(r.Reason),
-                            CsvCell(r.LedgerName),
-                            CsvCell(r.UserName)
+                            "", "", "", "TOTALS", "",
+                            totalIn.ToString("F2"),
+                            totalOut.ToString("F2"),
+                            totalDiff.ToString("F2"),
+                            totalVal.ToString("F2"),
+                            "", "", "", "", "", "", "", "", "", "", ""
                         ));
                     }
+                    else
+                    {
+                        sb.AppendLine("S.No,Adj No,Date,Type,Barcode,Item Name,Unit,System Stock,Physical Stock,Diff Qty,Cost,Value,Reason,Ledger,User");
 
-                    sb.AppendLine();
-                    sb.AppendLine(string.Join(",",
-                        "",
-                        "",
-                        "",
-                        "TOTALS",
-                        "",
-                        "",
-                        "",
-                        "",
-                        "",
-                        GetVisibleDataRows().Select(row => row.ListObject as StockAdjustmentReportRow).Where(x => x != null).Sum(r => r.QtyDifference).ToString("F2"),
-                        "",
-                        GetVisibleDataRows().Select(row => row.ListObject as StockAdjustmentReportRow).Where(x => x != null).Sum(r => r.AdjustmentValue).ToString("F2"),
-                        "",
-                        "",
-                        ""
-                    ));
+                        foreach (StockAdjustmentReportRow r in GetVisibleDataRows().Select(row => row.ListObject as StockAdjustmentReportRow).Where(x => x != null))
+                        {
+                            sb.AppendLine(string.Join(",",
+                                CsvCell(r.SlNo.ToString()),
+                                CsvCell(r.StockAdjustmentNo.ToString()),
+                                CsvCell(r.StockAdjustmentDate.ToString("dd-MM-yyyy")),
+                                CsvCell(r.AdjustmentType),
+                                CsvCell(r.Barcode),
+                                CsvCell(r.ItemName),
+                                CsvCell(r.UnitName),
+                                r.SystemStock.ToString("F2"),
+                                r.PhysicalStock.ToString("F2"),
+                                r.QtyDifference.ToString("F2"),
+                                r.Cost.ToString("F2"),
+                                r.AdjustmentValue.ToString("F2"),
+                                CsvCell(r.Reason),
+                                CsvCell(r.LedgerName),
+                                CsvCell(r.UserName)
+                            ));
+                        }
+
+                        sb.AppendLine();
+                        sb.AppendLine(string.Join(",",
+                            "", "", "", "TOTALS", "", "", "", "", "",
+                            GetVisibleDataRows().Select(row => row.ListObject as StockAdjustmentReportRow).Where(x => x != null).Sum(r => r.QtyDifference).ToString("F2"),
+                            "",
+                            GetVisibleDataRows().Select(row => row.ListObject as StockAdjustmentReportRow).Where(x => x != null).Sum(r => r.AdjustmentValue).ToString("F2"),
+                            "", "", ""
+                        ));
+                    }
 
                     File.WriteAllText(saveDlg.FileName, sb.ToString(), Encoding.UTF8);
                     MessageBox.Show("Report exported successfully!", "Export Success", MessageBoxButtons.OK, MessageBoxIcon.Information);

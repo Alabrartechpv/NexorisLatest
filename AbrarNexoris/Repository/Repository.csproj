@@ -133,6 +133,7 @@
     <Compile Include="ReportRepository\ItemwiseSalesSummaryRepo.cs" />
     <Compile Include="ReportRepository\LowStockAlertRepo.cs" />
     <Compile Include="ReportRepository\StockAdjustmentReportRepository.cs" />
+    <Compile Include="ReportRepository\AllTransactionsReportRepository.cs" />
     <Compile Include="ReportRepository\ExecutiveKpiRepository.cs" />
     <Compile Include="ReportRepository\CashInOutRepository.cs" />
     <Compile Include="ReportRepository\InactiveItemsReportRepository.cs" />
@@ -185,6 +186,7 @@
     <None Include="Scripts\POS_DatewisePurchaseReport.sql" />
     <None Include="Scripts\POS_DatewiseSalesReport.sql" />
     <None Include="Scripts\POS_DatewiseStockAdjustmentReport.sql" />
+    <None Include="Scripts\POS_AllTransactionsReport.sql" />
     <None Include="Scripts\POS_DatewiseProfitReport.sql" />
     <None Include="Scripts\POS_DatewiseItemStockReport.sql" />
     <None Include="Scripts\POS_DatewiseVendorPaymentReport.sql" />

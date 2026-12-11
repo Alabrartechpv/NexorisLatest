@@ -760,7 +760,13 @@ namespace PosBranch_Win.Reports.FinancialReports
 
         private void DrillDownLedger(BalanceSheetLineItem item)
         {
-            if (item == null || item.LedgerID <= 0) return;
+            if (item == null) return;
+
+            bool isStockInHand = item.GroupID == 18 ||
+                (!string.IsNullOrEmpty(item.GroupName) && item.GroupName.IndexOf("STOCK", StringComparison.OrdinalIgnoreCase) >= 0) ||
+                (!string.IsNullOrEmpty(item.LedgerName) && item.LedgerName.Equals("Closing Stock", StringComparison.OrdinalIgnoreCase));
+
+            if (!isStockInHand && item.LedgerID <= 0) return;
 
             DateTime fromDate = ultraDateTimeFrom.DateTime.Date;
             DateTime toDate = ultraDateTimeTo.DateTime.Date.AddHours(23).AddMinutes(59).AddSeconds(59);
@@ -770,8 +776,16 @@ namespace PosBranch_Win.Reports.FinancialReports
                 Form formToOpen = null;
                 string tabTitle = item.LedgerName;
 
+                // 0. Stock in Hand / Closing Stock (Group 18) -> Open Stock Report Advanced in TabControl
+                if (isStockInHand)
+                {
+                    var stockForm = new PosBranch_Win.Reports.InventoryReport.frmStockReportAdvanced();
+                    stockForm.LoadForPeriod(fromDate, toDate);
+                    formToOpen = stockForm;
+                    tabTitle = $"Stock in Hand - {item.LedgerName}";
+                }
                 // 1. Cash or Bank Accounts (Group 14 & 15) -> Open FrmCashBankBook in TabControl
-                if (item.GroupID == 14 || item.GroupID == 15 || 
+                else if (item.GroupID == 14 || item.GroupID == 15 || 
                     item.GroupName.IndexOf("Cash", StringComparison.OrdinalIgnoreCase) >= 0 || 
                     item.GroupName.IndexOf("Bank", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
