@@ -334,7 +334,7 @@ namespace Repository.TransactionRepository
                             {
                                 objPricesettingsStock.WholeSalePrice = existingPrices.WholeSalePrice;
                             }
-                            objPricesettingsStock.CreditPrice = existingPrices.CreditPrice;h
+                            objPricesettingsStock.CreditPrice = existingPrices.CreditPrice;
 
                             // Preserve existing markdown values
                             objPricesettingsStock.MDRetailPrice = existingPrices.MDRetailPrice;
