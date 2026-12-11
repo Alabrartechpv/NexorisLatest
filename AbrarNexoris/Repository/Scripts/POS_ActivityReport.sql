@@ -407,6 +407,10 @@ BEGIN
         LEFT JOIN #DocumentStateChanges state ON state.EventId=a.EventId
         CROSS APPLY (VALUES (UPPER(LTRIM(RTRIM(e.ActionType))))) formAction(ActionType)
         WHERE (a.ActionType=formAction.ActionType AND state.EventId IS NULL
+               OR formAction.ActionType=N'HOLD' AND a.SourceTable=N'SMaster'
+                  AND a.ActionType IN (N'SAVE',N'UPDATE') AND a.RowVersion=N'After'
+                  AND state.EventId IS NULL
+                  AND CHARINDEX(N' | Status=Hold | ', N' | '+a.Details+N' | ')>0
                OR state.ActionType=N'DELETE' AND formAction.ActionType IN (N'DELETE',N'DELETED',N'CANCEL',N'CANCELLED')
                OR state.ActionType=N'REACTIVATE' AND formAction.ActionType=N'REACTIVATE')
           AND ((e.Source=N'Activity log' AND a.DocumentNo=e.DocumentNo)
@@ -446,7 +450,10 @@ BEGIN
             WHEN a.SourceTable=N'Vouchers' AND a.Module=N'Journal Posting' THEN N'Journal'
             WHEN a.SourceTable=N'Vouchers' AND a.Module=N'Contra Posting' THEN N'Contra'
             ELSE a.Module END,
-        COALESCE(state.ActionType, a.ActionType),
+        COALESCE(state.ActionType, CASE
+            WHEN a.SourceTable=N'SMaster' AND a.ActionType=N'SAVE' AND a.RowVersion=N'After'
+              AND CHARINDEX(N' | Status=Hold | ', N' | '+a.Details+N' | ')>0 THEN N'HOLD'
+            ELSE a.ActionType END),
         a.DocumentNo, a.RowVersion, a.Amount, a.SourceTable, a.Details, a.EventId
     FROM #ActivityImages a
     LEFT JOIN #DocumentStateChanges state ON state.EventId=a.EventId
@@ -548,6 +555,8 @@ BEGIN
             SELECT 1 FROM #ReportRows r
             WHERE r.AuditGroupId=a.AnchorId
               AND (@CompactSnapshots=0 OR r.ActionType IN (N'UPDATE',N'DELETE',N'REACTIVATE')
+                   OR (r.Module=N'Sales Invoice' AND r.ActionType=N'HOLD'
+                       AND a.RowVersion=N'After' AND a.SourceTable IN (N'SMaster',N'SDetails'))
                    OR (r.ActionType=N'SAVE' AND a.RowVersion=N'After' AND
                        ((r.Module=N'Sales Invoice' AND a.SourceTable IN (N'SMaster',N'SDetails'))
                         OR (r.Module=N'Purchase Invoice' AND a.SourceTable IN (N'PMaster',N'PDetails'))

@@ -5,8 +5,10 @@ using ModelClass;
 using ModelClass.Master;
 using ModelClass.Report;
 using PosBranch_Win.Reports;
+using PosBranch_Win.Transaction;
 using Repository;
 using Repository.ReportRepository;
+using Repository.TransactionRepository;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -116,6 +118,7 @@ namespace PosBranch_Win.Reports.SalesReports
             _customerOptions = new List<ComboItem>();
 
             InitializeComponent();
+            gridHold.MouseClick += GridHold_MouseClick;
             Load += FrmSalesHoldReport_Load;
             FormClosed += FrmSalesHoldReport_FormClosed;
         }
@@ -945,6 +948,76 @@ namespace PosBranch_Win.Reports.SalesReports
                 {
                     label.Visible = false;
                 }
+            }
+        }
+
+        private void GridHold_MouseClick(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left)
+                return;
+
+            UIElement element = gridHold.DisplayLayout.UIElement?.ElementFromPoint(e.Location);
+            var row = element?.GetContext(typeof(UltraGridRow)) as UltraGridRow;
+            if (row == null || !row.IsDataRow)
+                return;
+
+            if (row.ListObject is SalesHoldSummaryItem summary)
+                OpenBill(summary.BillNo, summary.CompanyId, summary.BranchId, summary.BillDate, summary.Status);
+            else if (row.ListObject is SalesHoldDetailItem detail)
+                OpenBill(detail.BillNo, detail.CompanyId, detail.BranchId, detail.BillDate, detail.Status);
+        }
+
+        private void OpenBill(long billNo, int companyId, int branchId, DateTime billDate, string status)
+        {
+            var host = Application.OpenForms.OfType<Home>().FirstOrDefault();
+            if (host == null || billNo <= 0)
+                return;
+
+            if (companyId != SessionContext.CompanyId || branchId != SessionContext.BranchId)
+            {
+                MessageBox.Show(this, $"Bill #{billNo} belongs to a different company or branch.",
+                    "Sales Hold Report", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            try
+            {
+                using (var repository = new SalesRepository())
+                {
+                    var sale = repository.GetById(billNo);
+                    var master = sale?.ListSales?.SingleOrDefault();
+                    var details = sale?.ListSDetails?.ToArray();
+                    if (master == null || master.CancelFlag || master.BillNo != billNo ||
+                        master.CompanyId != companyId || master.BranchId != branchId ||
+                        master.FinYearId != SessionContext.FinYearId || master.BillDate != billDate ||
+                        !string.Equals(master.Status, status, StringComparison.OrdinalIgnoreCase) ||
+                        details == null || details.Length == 0)
+                    {
+                        MessageBox.Show(this, $"Bill #{billNo} could not be opened in its reported state. Refresh the report and try again.",
+                            "Sales Hold Report", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+
+                    if (string.Equals(status, "Hold", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var invoice = new frmSalesInvoice();
+                        invoice.Load += (invoiceSender, invoiceArgs) =>
+                        {
+                            invoice.GetMyBill(master);
+                            invoice.LoadBillItems(details);
+                        };
+                        host.OpenFormInTabSafe(invoice, $"Held Sales Invoice #{billNo}");
+                    }
+                    else
+                    {
+                        host.OpenFormInTabSafe(new frmSalesInvoice(billNo), $"Sales Invoice #{billNo}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"Could not open bill #{billNo}. {ex.Message}",
+                    "Sales Hold Report", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 

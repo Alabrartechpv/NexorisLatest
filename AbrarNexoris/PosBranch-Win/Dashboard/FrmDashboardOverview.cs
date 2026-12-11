@@ -199,17 +199,17 @@ namespace PosBranch_Win.Dashboard
 
         private void CardSales_Click(object sender, EventArgs e)
         {
-            OpenSalesAnalytics();
+            OpenAnalyticsTab(() => new FrmSalesAnalytics(), "Sales Analytics");
         }
 
         private void CardPurchase_Click(object sender, EventArgs e)
         {
-            OpenPurchaseAnalytics();
+            OpenAnalyticsTab(() => new FrmPurchaseAnalytics(), "Purchase Analytics");
         }
 
         private void CardStock_Click(object sender, EventArgs e)
         {
-            OpenStockAnalytics();
+            OpenAnalyticsTab(() => new FrmStockAnalytics(), "Stock Analytics");
         }
 
         private void CustomerPanel_Click(object sender, EventArgs e)
@@ -234,43 +234,18 @@ namespace PosBranch_Win.Dashboard
             public string Name { get; set; }
         }
 
-        private void OpenSalesAnalytics()
+        private void OpenAnalyticsTab(Func<Form> createAnalytics, string title)
         {
-            FrmSalesAnalytics analytics = new FrmSalesAnalytics();
             if (_openFormInTab != null)
             {
-                _openFormInTab(analytics, "Sales Analytics");
+                _openFormInTab(createAnalytics(), title);
                 return;
             }
 
-            analytics.StartPosition = FormStartPosition.CenterScreen;
-            analytics.Show();
-        }
-
-        private void OpenPurchaseAnalytics()
-        {
-            FrmPurchaseAnalytics analytics = new FrmPurchaseAnalytics();
-            if (_openFormInTab != null)
-            {
-                _openFormInTab(analytics, "Purchase Analytics");
-                return;
-            }
-
-            analytics.StartPosition = FormStartPosition.CenterScreen;
-            analytics.Show();
-        }
-
-        private void OpenStockAnalytics()
-        {
-            FrmStockAnalytics analytics = new FrmStockAnalytics();
-            if (_openFormInTab != null)
-            {
-                _openFormInTab(analytics, "Stock Analytics");
-                return;
-            }
-
-            analytics.StartPosition = FormStartPosition.CenterScreen;
-            analytics.Show();
+            // Overview can also be opened through form search with its default constructor.
+            var home = Application.OpenForms.OfType<Home>().FirstOrDefault();
+            if (home != null)
+                home.OpenFormInTabSafe(createAnalytics(), title);
         }
 
         private DataGridViewTextBoxColumn CreateGridColumn(string propertyName, string headerText, int width)

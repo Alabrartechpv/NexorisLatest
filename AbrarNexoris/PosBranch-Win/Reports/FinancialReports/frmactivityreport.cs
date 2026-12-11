@@ -377,7 +377,7 @@ namespace PosBranch_Win.Reports.FinancialReports
                     }
                 }
 
-                if (action == "SAVE")
+                if (action == "SAVE" || (action == "HOLD" && module == "Sales Invoice"))
                 {
                     row[Snapshot] = ActivityReportText.SavedForm(module, notes, captured, row["Amount"]);
                     continue;
