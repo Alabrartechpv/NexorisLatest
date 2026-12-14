@@ -1,4 +1,4 @@
-﻿﻿using Infragistics.Win;
+﻿using Infragistics.Win;
 using Infragistics.Win.UltraWinGrid;
 using ModelClass;
 using ModelClass.TransactionModels;
@@ -1617,12 +1617,6 @@ namespace PosBranch_Win.DialogBox
                     MessageBox.Show("Error selecting bill: " + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
-        }
-
-        private void OpenBillForm(object sender, EventArgs e)
-        {
-            // This could open a new bill form or edit existing bill
-            UpdateStatus("Bill form functionality not implemented yet.");
         }
 
         private void MoveRowUp(object sender, EventArgs e)

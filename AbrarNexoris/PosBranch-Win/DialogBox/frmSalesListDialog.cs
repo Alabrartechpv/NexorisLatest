@@ -51,6 +51,7 @@ namespace PosBranch_Win.DialogBox
             // Wire up event handlers
             this.Load += frmSalesListDialog_Load;
             this.ultraGrid1.InitializeLayout += ultraGrid1_InitializeLayout;
+            this.ultraGrid1.InitializeRow += ultraGrid1_InitializeRow;
             this.ultraGrid1.KeyDown += ultraGrid1_KeyDown;
             this.ultraGrid1.DoubleClickRow += ultraGrid1_DoubleClickRow;
             this.textBoxsearch.KeyDown += textBoxsearch_KeyDown;
@@ -381,7 +382,7 @@ namespace PosBranch_Win.DialogBox
                 e.Layout.Override.HeaderAppearance.FontData.SizeInPoints = 9;
                 e.Layout.Override.HeaderAppearance.FontData.Name = "Microsoft Sans Serif";
                 e.Layout.Bands[0].Columns.Cast<UltraGridColumn>().ToList().ForEach(c => c.Hidden = true);
-                string[] columnsToShow = { "BillNo", "BillDate", "CustomerName", "CounterId", "NetAmount", "Status" };
+                string[] columnsToShow = { "BillNo", "BillDate", "CustomerName", "SaleType", "CounterId", "NetAmount" };
                 for (int i = 0; i < columnsToShow.Length; i++)
                 {
                     if (e.Layout.Bands[0].Columns.Exists(columnsToShow[i]))
@@ -391,17 +392,36 @@ namespace PosBranch_Win.DialogBox
                         col.Header.VisiblePosition = i;
                         switch (columnsToShow[i])
                         {
-                            case "BillNo": col.Header.Caption = "Bill No"; col.Width = 80; break;
-                            case "BillDate": col.Header.Caption = "Date & Time"; col.Width = 135; col.Format = "dd-MM-yyyy HH:mm"; break;
-                            case "CustomerName": col.Header.Caption = "Customer Name"; col.Width = 210; col.CellAppearance.TextHAlign = HAlign.Left; break;
-                            case "CounterId": col.Header.Caption = "Counter"; col.Width = 70; col.CellAppearance.TextHAlign = HAlign.Center; break;
-                            case "NetAmount": col.Header.Caption = "Amount"; col.Width = 100; col.Format = "N2"; col.CellAppearance.TextHAlign = HAlign.Right; break;
-                            case "Status": col.Header.Caption = "Status"; col.Width = 80; break;
+                            case "BillNo": col.Header.Caption = "Bill No"; col.Width = 75; break;
+                            case "BillDate": col.Header.Caption = "Date & Time"; col.Width = 130; col.Format = "dd-MM-yyyy HH:mm"; break;
+                            case "CustomerName": col.Header.Caption = "Customer Name"; col.Width = 190; col.CellAppearance.TextHAlign = HAlign.Left; break;
+                            case "SaleType": col.Header.Caption = "Type"; col.Width = 70; col.CellAppearance.TextHAlign = HAlign.Center; break;
+                            case "CounterId": col.Header.Caption = "Counter"; col.Width = 65; col.CellAppearance.TextHAlign = HAlign.Center; break;
+                            case "NetAmount": col.Header.Caption = "Amount"; col.Width = 95; col.Format = "N2"; col.CellAppearance.TextHAlign = HAlign.Right; break;
                         }
                     }
                 }
             }
             catch (Exception ex) { UpdateStatus($"Layout error: {ex.Message}"); }
+        }
+
+        private void ultraGrid1_InitializeRow(object sender, InitializeRowEventArgs e)
+        {
+            if (e.Row == null) return;
+
+            if (e.Row.Cells.Exists("SaleType"))
+            {
+                string saleType = e.Row.Cells["SaleType"].Value?.ToString() ?? "";
+                if (saleType.Equals("Credit", StringComparison.OrdinalIgnoreCase))
+                {
+                    e.Row.Cells["SaleType"].Appearance.ForeColor = Color.FromArgb(180, 83, 9);
+                    e.Row.Cells["SaleType"].Appearance.FontData.Bold = DefaultableBoolean.True;
+                }
+                else if (saleType.Equals("Cash", StringComparison.OrdinalIgnoreCase))
+                {
+                    e.Row.Cells["SaleType"].Appearance.ForeColor = Color.FromArgb(21, 128, 61);
+                }
+            }
         }
         #endregion
 
@@ -409,7 +429,7 @@ namespace PosBranch_Win.DialogBox
         private void InitializeSearchFilterComboBox()
         {
             comboBox1.Items.Clear();
-            comboBox1.Items.AddRange(new object[] { "All", "Bill No", "Customer Name", "Counter" });
+            comboBox1.Items.AddRange(new object[] { "All", "Bill No", "Customer Name", "Type", "Counter" });
             comboBox1.SelectedIndex = 0;
             comboBox1.SelectedIndexChanged += (s, e) => FilterData();
             textBoxsearch.TextChanged += (s, e) => FilterData();
@@ -431,8 +451,12 @@ namespace PosBranch_Win.DialogBox
                         {
                             case "Bill No": return b.BillNo.ToString().ToLower().Contains(searchText);
                             case "Customer Name": return b.CustomerName?.ToLower().Contains(searchText) ?? false;
+                            case "Type": return b.SaleType?.ToLower().Contains(searchText) ?? false;
                             case "Counter": return b.CounterId.ToString().ToLower().Contains(searchText);
-                            default: return b.BillNo.ToString().ToLower().Contains(searchText) || (b.CustomerName?.ToLower().Contains(searchText) ?? false) || b.CounterId.ToString().ToLower().Contains(searchText);
+                            default: return b.BillNo.ToString().ToLower().Contains(searchText)
+                                || (b.CustomerName?.ToLower().Contains(searchText) ?? false)
+                                || (b.SaleType?.ToLower().Contains(searchText) ?? false)
+                                || b.CounterId.ToString().ToLower().Contains(searchText);
                         }
                     });
                 }
@@ -446,7 +470,7 @@ namespace PosBranch_Win.DialogBox
         private void InitializeColumnOrderComboBox()
         {
             comboBox2.Items.Clear();
-            comboBox2.Items.AddRange(new object[] { "Bill No", "Date", "Customer Name", "Counter", "Amount" });
+            comboBox2.Items.AddRange(new object[] { "Bill No", "Date", "Customer Name", "Type", "Counter", "Amount" });
             comboBox2.SelectedIndex = 0;
             comboBox2.SelectedIndexChanged += (s, e) => ReorderColumns(comboBox2.SelectedItem.ToString());
         }
@@ -455,7 +479,7 @@ namespace PosBranch_Win.DialogBox
         {
             if (ultraGrid1.DisplayLayout.Bands.Count == 0) return;
             ultraGrid1.SuspendLayout();
-            var columnMap = new Dictionary<string, string> { { "Bill No", "BillNo" }, { "Date", "BillDate" }, { "Customer Name", "CustomerName" }, { "Counter", "CounterId" }, { "Amount", "NetAmount" } };
+            var columnMap = new Dictionary<string, string> { { "Bill No", "BillNo" }, { "Date", "BillDate" }, { "Customer Name", "CustomerName" }, { "Type", "SaleType" }, { "Counter", "CounterId" }, { "Amount", "NetAmount" } };
             string key = columnMap.ContainsKey(selectedColumn) ? columnMap[selectedColumn] : "BillNo";
             if (ultraGrid1.DisplayLayout.Bands[0].Columns.Exists(key))
             {
@@ -573,11 +597,11 @@ namespace PosBranch_Win.DialogBox
         {
             if (columnChooserListBox == null) return;
             columnChooserListBox.Items.Clear();
-            string[] standardColumns = { "BillNo", "BillDate", "CustomerName", "NetAmount", "Status" };
+            string[] standardColumns = { "BillNo", "BillDate", "CustomerName", "SaleType", "CounterId", "NetAmount" };
             var displayNames = new Dictionary<string, string>
             {
                 { "BillNo", "Bill No" }, { "BillDate", "Date" }, { "CustomerName", "Customer Name" },
-                { "NetAmount", "Amount" }, { "Status", "Status" }
+                { "SaleType", "Type" }, { "CounterId", "Counter" }, { "NetAmount", "Amount" }
             };
             var addedColumns = new HashSet<string>();
             if (ultraGrid1.DisplayLayout.Bands.Count > 0)
