@@ -455,6 +455,8 @@ namespace PosBranch_Win.Transaction
             col.CellActivation = Activation.NoEdit;
         }
 
+        public void Clear() => ResetForm();
+
         public void ResetForm()
         {
             _isLoadingData = true;
@@ -527,7 +529,21 @@ namespace PosBranch_Win.Transaction
             _btnConvertToInvoice.Enabled = !isLocked;
             _btnRemoveRow.Enabled = !isLocked;
             _btnItemLookup.Enabled = !isLocked;
+            _btnCustomerF11.Enabled = !isLocked;
+            _btnSalesmanF6.Enabled = !isLocked;
+            _cmbPaymode.Enabled = !isLocked;
+            _cmbTaxType.Enabled = !isLocked;
+            _cmbPriceLevel.Enabled = !isLocked;
+            _dtQuoteDate.Enabled = !isLocked;
+            _dtValidUntil.Enabled = !isLocked;
+            _pbxPaymode.Enabled = !isLocked;
+            _txtCustomer.ReadOnly = isLocked;
+            _txtSalesman.ReadOnly = isLocked;
+            _txtPhone.ReadOnly = isLocked;
             _txtBarcodeSearch.ReadOnly = isLocked;
+            _txtBillDiscPer.ReadOnly = isLocked;
+            _txtBillDiscAmt.ReadOnly = isLocked;
+            _txtRoundOff.ReadOnly = isLocked;
             if (_grid?.DisplayLayout?.Override != null)
                 _grid.DisplayLayout.Override.AllowUpdate = isLocked ? DefaultableBoolean.False : DefaultableBoolean.True;
 
@@ -626,6 +642,7 @@ namespace PosBranch_Win.Transaction
 
         private void TxtBarcodeSearch_KeyDown(object sender, KeyEventArgs e)
         {
+            if (_txtBarcodeSearch.ReadOnly) return;
             if ((e.KeyCode == Keys.Up || e.KeyCode == Keys.Down) && _grid.Rows.Count > 0)
             {
                 int cur = _grid.ActiveRow != null ? _grid.ActiveRow.Index : 0;
@@ -993,6 +1010,9 @@ namespace PosBranch_Win.Transaction
 
         private void RemoveSelectedRow()
         {
+            if (string.Equals(_currentStatus, "Converted", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(_currentStatus, "Cancelled", StringComparison.OrdinalIgnoreCase))
+                return;
             if (_grid.ActiveRow == null || !_grid.ActiveRow.IsDataRow) return;
             int idx = _grid.ActiveRow.ListIndex;
             if (idx >= 0 && idx < _dtItems.Rows.Count)
