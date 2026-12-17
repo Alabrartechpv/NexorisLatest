@@ -1,1292 +1,1454 @@
-using ModelClass;
-using ModelClass.Master;
-using Repository;
-using Repository.MasterRepositry;
-using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
-using System.Drawing;
-using System.IO;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-using System.Windows.Forms;
 using Infragistics.Win;
 using Infragistics.Win.Misc;
 using Infragistics.Win.UltraWinEditors;
 using Infragistics.Win.UltraWinGrid;
+using Infragistics.Win.UltraWinTabControl;
+using ModelClass;
+using Repository.MasterRepositry;
+using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Data.OleDb;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Security;
+using System.Text;
+using System.Windows.Forms;
 
 namespace PosBranch_Win.Utilities
 {
     public partial class FrmExcelImport : Form
     {
-        private List<string[]> _parsedFileData = new List<string[]>();
-        private string[] _fileHeaders = new string[0];
-        private ExcelImportRepository _importRepo;
-        private List<ExcelImportRepository.ImportRow> _validationRows = new List<ExcelImportRepository.ImportRow>();
-        private List<ExcelImportRepository.ImportRow> _failedRows = new List<ExcelImportRepository.ImportRow>();
+        private static readonly Color FormBackColor = Color.FromArgb(232, 246, 255);
+        private static readonly Color PanelBackColor = Color.FromArgb(218, 234, 248);
+        private static readonly Color BorderBlue = Color.FromArgb(118, 154, 198);
+        private static readonly Color ControlTextColor = Color.FromArgb(18, 49, 102);
+        private static readonly Color GridHeaderBlue = Color.FromArgb(93, 151, 214);
+        private static readonly Color GridHeaderBlueDark = Color.FromArgb(67, 118, 184);
+        private static readonly Color GridSelectedBlue = Color.FromArgb(173, 216, 255);
+        private static readonly Color GridRowLine = Color.FromArgb(197, 217, 241);
+        private static readonly Color GridAltRow = Color.FromArgb(246, 250, 255);
+        private static readonly Color ButtonBlueTop = Color.FromArgb(232, 241, 252);
+        private static readonly Color ButtonBlueBottom = Color.FromArgb(145, 181, 224);
+        private static readonly Color ButtonLightOutline = Color.FromArgb(166, 183, 202);
+        private static readonly Color ButtonTextBlue = Color.FromArgb(14, 47, 108);
 
-        // Programmatic Filter Controls
-        private UltraLabel lblFilterStatus;
-        private UltraComboEditor cmbFilterStatus;
+        private readonly ExcelImportRepository _itemImportRepo = new ExcelImportRepository();
+        private readonly MasterImportExportRepository _masterRepo = new MasterImportExportRepository();
 
-        // Dynamic Mapping Controls list
-        private Dictionary<string, UltraComboEditor> _mappingDropdowns = new Dictionary<string, UltraComboEditor>();
+        private UltraTabControl _tabControl;
+
+        // ─── Tab 1: Import Data ──────────────────────────────────────────────────────
+        private UltraComboEditor _cmbImportTable;
+        private UltraButton _btnSampleFormat;
+        private UltraTextEditor _txtExcelPath;
+        private UltraButton _btnBrowseExcel;
+        private UltraTextEditor _txtSheetName;
+        private UltraComboEditor _cmbDuplicateMode;
+        private UltraButton _btnLoadExcel;
+        private UltraButton _btnImport;
+        private UltraGrid _gridImportedData;
+        private UltraGrid _gridProblemData;
+        private Label _lblImportedHeader;
+        private Label _lblProblemHeader;
+
+        private DataTable _validPartyTable;
+        private List<ExcelImportRepository.ImportRow> _validItemRows = new List<ExcelImportRepository.ImportRow>();
+
+        // ─── Tab 2: Export ───────────────────────────────────────────────────────────
+        private UltraComboEditor _cmbExportTable;
+        private UltraLabel _lblItemType;
+        private UltraComboEditor _cmbItemType;
+        private UltraButton _btnSelectAllCols;
+        private UltraGrid _gridTableColumns;
+        private UltraGrid _gridExportColumns;
+        private UltraButton _btnMoveRight;
+        private UltraButton _btnMoveLeft;
+        private UltraButton _btnMoveAllLeft;
+        private UltraButton _btnRefreshExport;
+        private Label _lblExportRowCount;
+        private UltraGrid _gridExportPreview;
+        private UltraButton _btnExportFile;
+
+        private DataTable _dtTableColumns;
+        private DataTable _dtExportColumns;
+        private DataTable _dtExportPreview;
 
         public FrmExcelImport()
         {
-            InitializeComponent();
-            try
+            Text = "Import / Export Data";
+            Size = new Size(1260, 740);
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = FormBackColor;
+            Font = new Font("Segoe UI", 9F);
+
+            BuildIrsUi();
+            Load += (s, e) =>
             {
-                _importRepo = new ExcelImportRepository();
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Repository initialization error at constructor time: {ex.Message}");
-            }
-            InitializeCustomLayout();
+                try { _itemImportRepo.LoadDBCaches(); } catch { }
+                LoadExportColumnsForSelectedTable();
+            };
         }
 
-        private void InitializeCustomLayout()
+        private void BuildIrsUi()
         {
-            // Infragistics controls are styled in the designer via Appearance properties.
-            // Set defaults for combo items here.
+            _tabControl = new UltraTabControl
+            {
+                Dock = DockStyle.Fill,
+                UseAppStyling = false,
+                UseOsThemes = DefaultableBoolean.False
+            };
 
-            // Duplicate behavior combo items
-            cmbDuplicateBehavior.Items.Add("Skip");
-            cmbDuplicateBehavior.Items.Add("Merge");
-            cmbDuplicateBehavior.SelectedIndex = 0;
+            var tabImport = _tabControl.Tabs.Add("ImportData", "Import Data");
+            var tabExport = _tabControl.Tabs.Add("Export", "Export");
 
-            // Programmatic Filter controls initialization
-            lblFilterStatus = new UltraLabel();
-            lblFilterStatus.Text = "Filter:";
-            lblFilterStatus.Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold);
-            lblFilterStatus.Location = new Point(245, 12);
-            lblFilterStatus.Size = new Size(45, 20);
-            lblFilterStatus.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            lblFilterStatus.Visible = false;
+            BuildImportTab(tabImport.TabPage);
+            BuildExportTab(tabExport.TabPage);
 
-            cmbFilterStatus = new UltraComboEditor();
-            cmbFilterStatus.DropDownStyle = DropDownStyle.DropDownList;
-            cmbFilterStatus.Font = new Font("Segoe UI", 9F, FontStyle.Regular);
-            cmbFilterStatus.Location = new Point(290, 8);
-            cmbFilterStatus.Size = new Size(140, 25);
-            cmbFilterStatus.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            cmbFilterStatus.Items.Add("Show All");
-            cmbFilterStatus.Items.Add("Errors Only");
-            cmbFilterStatus.Items.Add("Warnings Only");
-            cmbFilterStatus.Items.Add("Valid Rows Only");
-            cmbFilterStatus.SelectedIndex = 0;
-            cmbFilterStatus.Visible = false;
-
-            cmbFilterStatus.ValueChanged += CmbFilterStatus_ValueChanged;
-            ultraGridPreview.AfterCellUpdate += ultraGridPreview_AfterCellUpdate;
-
-            pnlPreviewBanner.ClientArea.Controls.Add(lblFilterStatus);
-            pnlPreviewBanner.ClientArea.Controls.Add(cmbFilterStatus);
+            Controls.Add(_tabControl);
         }
 
-        private void FrmExcelImport_Load(object sender, EventArgs e)
+        #region Tab 1: Import Data
+
+        private void BuildImportTab(UltraTabPageControl page)
         {
-            LoadFilters();
-            ResetMappingPanel();
-        }
+            page.BackColor = FormBackColor;
 
-        private void LoadFilters()
-        {
-            try
+            var topPanel = new UltraPanel
             {
-                _importRepo.LoadDBCaches();
+                Dock = DockStyle.Top,
+                Height = 96,
+                UseAppStyling = false,
+                UseOsThemes = DefaultableBoolean.False
+            };
+            topPanel.Appearance.BackColor = PanelBackColor;
+            topPanel.Appearance.BorderColor = BorderBlue;
+            topPanel.BorderStyle = UIElementBorderStyle.Solid;
 
-                // Category filter
-                cmbExportCategory.Items.Clear();
-                cmbExportCategory.Items.Add(new ComboBoxItem("All Categories", 0));
-                cmbExportCategory.Items.Add(new ComboBoxItem("[No Category]", -1));
-                foreach (var kvp in _importRepo.CategoryCache.OrderBy(k => k.Key))
-                    cmbExportCategory.Items.Add(new ComboBoxItem(kvp.Key, kvp.Value));
-                cmbExportCategory.SelectedIndex = 0;
+            var lblTable = CreateLabel("Table Name", 12, 12);
+            _cmbImportTable = CreateCombo(105, 8, 165);
+            _cmbImportTable.Items.Add("ITEM", "ITEMMAST");
+            _cmbImportTable.Items.Add("VENDOR", "VENDOR");
+            _cmbImportTable.Items.Add("CUSTOMER", "CUSTOMER");
+            _cmbImportTable.Value = "ITEM";
+            _cmbImportTable.ValueChanged += (s, e) => ResetImportGrids();
 
-                // Brand filter
-                cmbExportBrand.Items.Clear();
-                cmbExportBrand.Items.Add(new ComboBoxItem("All Brands", 0));
-                cmbExportBrand.Items.Add(new ComboBoxItem("[No Brand]", -1));
-                foreach (var kvp in _importRepo.BrandCache.OrderBy(k => k.Key))
-                    cmbExportBrand.Items.Add(new ComboBoxItem(kvp.Key, kvp.Value));
-                cmbExportBrand.SelectedIndex = 0;
+            _btnSampleFormat = CreateActionButton("Generate Sample Format", 278, 7, 175, 26);
+            _btnSampleFormat.Click += BtnSampleFormat_Click;
 
-                // Group filter
-                cmbExportGroup.Items.Clear();
-                cmbExportGroup.Items.Add(new ComboBoxItem("All Groups", 0));
-                cmbExportGroup.Items.Add(new ComboBoxItem("[No Group]", -1));
-                foreach (var kvp in _importRepo.GroupCache.OrderBy(k => k.Key))
-                    cmbExportGroup.Items.Add(new ComboBoxItem(kvp.Key, kvp.Value));
-                cmbExportGroup.SelectedIndex = 0;
-            }
-            catch (Exception ex)
+            var lblDup = CreateLabel("Duplicate", 468, 12);
+            _cmbDuplicateMode = CreateCombo(535, 8, 95);
+            _cmbDuplicateMode.Items.Add("Skip", "Skip");
+            _cmbDuplicateMode.Items.Add("Merge", "Merge");
+            _cmbDuplicateMode.Value = "Skip";
+
+            var lblExcel = CreateLabel("Excel Path", 12, 41);
+            _txtExcelPath = CreateTextBox(105, 37, 348);
+            _btnBrowseExcel = CreateActionButton("...", 458, 37, 34, 23);
+            _btnBrowseExcel.Click += BtnBrowseExcel_Click;
+
+            var lblSheet = CreateLabel("Sheet Name", 12, 70);
+            _txtSheetName = CreateTextBox(105, 66, 165);
+            _txtSheetName.Text = "Sheet1";
+
+            _btnLoadExcel = CreateActionButton("Load Excel", 278, 65, 110, 25);
+            _btnLoadExcel.Click += BtnLoadExcel_Click;
+
+            _btnImport = CreateActionButton("Import", 394, 65, 100, 25);
+            _btnImport.Enabled = false;
+            _btnImport.Click += BtnImport_Click;
+
+            topPanel.ClientArea.Controls.AddRange(new Control[]
             {
-                MessageBox.Show($"Error loading filters: {ex.Message}", "Load Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
+                lblTable, _cmbImportTable, _btnSampleFormat, lblDup, _cmbDuplicateMode,
+                lblExcel, _txtExcelPath, _btnBrowseExcel,
+                lblSheet, _txtSheetName, _btnLoadExcel, _btnImport
+            });
 
-        private void ResetMappingPanel()
-        {
-            pnlMappingGrid.ClientArea.Controls.Clear();
-            _mappingDropdowns.Clear();
-            lblStats.Text = "No file loaded. Please select a CSV file to begin.";
-            btnPreview.Enabled = false;
-            btnImport.Enabled = false;
-            btnDownloadErrorLog.Visible = false;
-            if (cmbFilterStatus != null)
+            var split = new SplitContainer
             {
-                cmbFilterStatus.Visible = false;
-                lblFilterStatus.Visible = false;
-            }
-            ultraGridPreview.DataSource = null;
-        }
+                Dock = DockStyle.Fill,
+                Orientation = Orientation.Horizontal,
+                SplitterWidth = 6,
+                BackColor = BorderBlue
+            };
 
-        private void btnBrowse_Click(object sender, EventArgs e)
-        {
-            using (OpenFileDialog ofd = new OpenFileDialog())
+            // Top: Imported Data
+            var pnlTop = new Panel { Dock = DockStyle.Fill, BackColor = FormBackColor };
+            _lblImportedHeader = new Label
             {
-                ofd.Filter = "CSV files (*.csv)|*.csv|Excel files (*.xlsx, *.xls)|*.xlsx;*.xls|All files (*.*)|*.*";
-                ofd.Title = "Select Excel or CSV Inventory File";
-                if (ofd.ShowDialog() == DialogResult.OK)
+                Dock = DockStyle.Top,
+                Height = 24,
+                Text = "  Imported Data (Valid Rows: 0)",
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                ForeColor = ControlTextColor,
+                BackColor = PanelBackColor,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            _gridImportedData = new UltraGrid { Dock = DockStyle.Fill };
+            StyleGrid(_gridImportedData);
+            pnlTop.Controls.Add(_gridImportedData);
+            pnlTop.Controls.Add(_lblImportedHeader);
+
+            // Bottom: Problem Data
+            var pnlBottom = new Panel { Dock = DockStyle.Fill, BackColor = FormBackColor };
+            _lblProblemHeader = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 24,
+                Text = "  Problem Data (Invalid / Duplicate Rows: 0)",
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                ForeColor = Color.FromArgb(180, 28, 28),
+                BackColor = Color.FromArgb(255, 240, 240),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            _gridProblemData = new UltraGrid { Dock = DockStyle.Fill };
+            StyleGrid(_gridProblemData);
+            _gridProblemData.InitializeRow += (s, e) =>
+            {
+                if (e.Row.Cells.Exists("ProblemReason"))
                 {
-                    txtFilePath.Text = ofd.FileName;
-                    ResetMappingPanel();
+                    e.Row.Cells["ProblemReason"].Appearance.ForeColor = Color.FromArgb(180, 28, 28);
+                    e.Row.Cells["ProblemReason"].Appearance.FontData.Bold = DefaultableBoolean.True;
                 }
+            };
+            pnlBottom.Controls.Add(_gridProblemData);
+            pnlBottom.Controls.Add(_lblProblemHeader);
+
+            split.Panel1.Controls.Add(pnlTop);
+            split.Panel2.Controls.Add(pnlBottom);
+            Load += (s, e) => { try { split.SplitterDistance = Math.Max(150, split.Height / 2); } catch { } };
+            split.Resize += (s, e) => { if (split.Height > 200 && split.SplitterDistance < 100) split.SplitterDistance = split.Height / 2; };
+
+            page.Controls.Add(split);
+            page.Controls.Add(topPanel);
+        }
+
+        private void ResetImportGrids()
+        {
+            _validPartyTable = null;
+            _validItemRows.Clear();
+            _gridImportedData.DataSource = null;
+            _gridProblemData.DataSource = null;
+            _lblImportedHeader.Text = "  Imported Data (Valid Rows: 0)";
+            _lblProblemHeader.Text = "  Problem Data (Invalid / Duplicate Rows: 0)";
+            _btnImport.Enabled = false;
+        }
+
+        private void BtnSampleFormat_Click(object sender, EventArgs e)
+        {
+            string initialTable = Convert.ToString(_cmbImportTable.Value) ?? "ITEM";
+
+            using (var dlg = new Form
+            {
+                Text = "Excel Template",
+                Size = new Size(640, 480),
+                StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                BackColor = FormBackColor,
+                Font = new Font("Segoe UI", 9F)
+            })
+            {
+                var topBar = new UltraPanel { Dock = DockStyle.Top, Height = 68, UseAppStyling = false, UseOsThemes = DefaultableBoolean.False };
+                topBar.Appearance.BackColor = PanelBackColor;
+                topBar.Appearance.BorderColor = BorderBlue;
+                topBar.BorderStyle = UIElementBorderStyle.Solid;
+
+                var lblTbl = CreateLabel("Table Name", 12, 12);
+                var cmbTbl = CreateCombo(95, 8, 175);
+                cmbTbl.Items.Add("ITEM", "ITEM");
+                cmbTbl.Items.Add("VENDOR", "VENDOR");
+                cmbTbl.Items.Add("CUSTOMER", "CUSTOMER");
+                cmbTbl.Value = initialTable;
+
+                var chkMultiUom = new CheckBox
+                {
+                    Text = "Include Multi-UOM",
+                    Location = new Point(285, 11),
+                    AutoSize = true,
+                    ForeColor = ControlTextColor,
+                    Visible = string.Equals(initialTable, "ITEM", StringComparison.OrdinalIgnoreCase)
+                };
+
+                var btnSelAll = CreateActionButton("Select All", 12, 37, 90, 25);
+                var btnUnSelAll = CreateActionButton("UnSelect All", 108, 37, 95, 25);
+                topBar.ClientArea.Controls.AddRange(new Control[] { lblTbl, cmbTbl, chkMultiUom, btnSelAll, btnUnSelAll });
+
+                var gridCols = new UltraGrid { Dock = DockStyle.Fill };
+                StyleGrid(gridCols);
+                gridCols.DisplayLayout.Override.AllowUpdate = DefaultableBoolean.True;
+                gridCols.DisplayLayout.Override.CellClickAction = CellClickAction.EditAndSelectText;
+
+                DataTable dtCols = null;
+                Action loadCols = () =>
+                {
+                    string t = Convert.ToString(cmbTbl.Value) ?? "ITEM";
+                    chkMultiUom.Visible = string.Equals(t, "ITEM", StringComparison.OrdinalIgnoreCase);
+
+                    dtCols = new DataTable();
+                    dtCols.Columns.Add("Selection", typeof(bool));
+                    dtCols.Columns.Add("Column_Name", typeof(string));
+                    dtCols.Columns.Add("Column_Description", typeof(string));
+                    dtCols.Columns.Add("IsRequired", typeof(bool));
+
+                    foreach (var c in _masterRepo.GetColumnsForTable(t))
+                    {
+                        dtCols.Rows.Add(true, c.ColumnName, c.Description, c.IsRequired);
+                    }
+
+                    gridCols.DataSource = dtCols;
+                    if (gridCols.DisplayLayout.Bands.Count > 0)
+                    {
+                        var b = gridCols.DisplayLayout.Bands[0];
+                        b.Columns["Selection"].Width = 65;
+                        b.Columns["Column_Name"].Width = 175;
+                        b.Columns["Column_Name"].CellActivation = Activation.NoEdit;
+                        b.Columns["Column_Description"].Width = 340;
+                        b.Columns["Column_Description"].CellActivation = Activation.NoEdit;
+                        b.Columns["IsRequired"].Hidden = true;
+                    }
+                };
+
+                cmbTbl.ValueChanged += (s2, e2) => loadCols();
+                btnSelAll.Click += (s2, e2) =>
+                {
+                    if (dtCols == null) return;
+                    foreach (DataRow r in dtCols.Rows) r["Selection"] = true;
+                };
+                btnUnSelAll.Click += (s2, e2) =>
+                {
+                    if (dtCols == null) return;
+                    foreach (DataRow r in dtCols.Rows)
+                    {
+                        bool req = r["IsRequired"] != DBNull.Value && Convert.ToBoolean(r["IsRequired"]);
+                        r["Selection"] = req;
+                    }
+                };
+
+                var bottomBar = new UltraPanel { Dock = DockStyle.Bottom, Height = 44, UseAppStyling = false, UseOsThemes = DefaultableBoolean.False };
+                bottomBar.Appearance.BackColor = PanelBackColor;
+                bottomBar.Appearance.BorderColor = BorderBlue;
+                bottomBar.BorderStyle = UIElementBorderStyle.Solid;
+
+                var btnGen = CreateActionButton("Generate Sample Format", 12, 8, 175, 28);
+                var btnCancel = CreateActionButton("Cancel", 195, 8, 95, 28);
+                btnCancel.Click += (s2, e2) => dlg.Close();
+
+                btnGen.Click += (s2, e2) =>
+                {
+                    gridCols.UpdateData();
+                    if (dtCols == null) return;
+
+                    var selectedCols = dtCols.Rows.Cast<DataRow>()
+                        .Where(r => r["Selection"] != DBNull.Value && Convert.ToBoolean(r["Selection"]))
+                        .Select(r => Convert.ToString(r["Column_Name"]))
+                        .ToList();
+
+                    if (selectedCols.Count == 0)
+                    {
+                        MessageBox.Show("Please select at least one column.", "Excel Template", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    string t = Convert.ToString(cmbTbl.Value) ?? "ITEM";
+                    DataTable fullSample = _masterRepo.GetSampleTable(t);
+                    DataTable filteredSample = new DataTable(t);
+                    foreach (string col in selectedCols)
+                    {
+                        if (fullSample.Columns.Contains(col))
+                            filteredSample.Columns.Add(col, typeof(string));
+                    }
+
+                    foreach (DataRow src in fullSample.Rows)
+                    {
+                        DataRow dst = filteredSample.NewRow();
+                        foreach (DataColumn c in filteredSample.Columns)
+                            dst[c.ColumnName] = src[c.ColumnName];
+                        filteredSample.Rows.Add(dst);
+                    }
+
+                    if (chkMultiUom.Visible && chkMultiUom.Checked && filteredSample.Columns.Contains("Packing"))
+                    {
+                        DataRow extra = filteredSample.NewRow();
+                        foreach (DataColumn c in filteredSample.Columns)
+                            extra[c.ColumnName] = filteredSample.Rows[0][c.ColumnName];
+                        if (filteredSample.Columns.Contains("Unit")) extra["Unit"] = "BOX";
+                        if (filteredSample.Columns.Contains("Packing")) extra["Packing"] = "12";
+                        if (filteredSample.Columns.Contains("Barcode")) extra["Barcode"] = "8901234567891";
+                        filteredSample.Rows.Add(extra);
+                    }
+
+                    using (var saveDlg = new SaveFileDialog
+                    {
+                        Title = "Save Sample Format",
+                        Filter = "Excel Workbook (*.xlsx)|*.xlsx|CSV File (*.csv)|*.csv",
+                        FileName = $"{t}_SampleFormat.xlsx"
+                    })
+                    {
+                        if (saveDlg.ShowDialog(dlg) != DialogResult.OK) return;
+                        if (saveDlg.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+                            WriteCsv(filteredSample, saveDlg.FileName);
+                        else
+                            WriteXlsx(filteredSample, saveDlg.FileName, _txtSheetName.Text.Trim());
+
+                        MessageBox.Show($"Sample format saved to:\n{saveDlg.FileName}", "Sample Format", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        dlg.Close();
+                    }
+                };
+
+                bottomBar.ClientArea.Controls.AddRange(new Control[] { btnGen, btnCancel });
+                dlg.Controls.Add(gridCols);
+                dlg.Controls.Add(topBar);
+                dlg.Controls.Add(bottomBar);
+
+                loadCols();
+                dlg.ShowDialog(this);
             }
         }
 
-        private void btnLoad_Click(object sender, EventArgs e)
+        private void BtnBrowseExcel_Click(object sender, EventArgs e)
         {
-            string path = txtFilePath.Text.Trim();
+            using (var dlg = new OpenFileDialog
+            {
+                Title = "Select Excel / CSV File",
+                Filter = "Excel & CSV Files (*.xlsx;*.xls;*.csv)|*.xlsx;*.xls;*.csv|All Files (*.*)|*.*"
+            })
+            {
+                if (dlg.ShowDialog() == DialogResult.OK)
+                    _txtExcelPath.Text = dlg.FileName;
+            }
+        }
+
+        private void BtnLoadExcel_Click(object sender, EventArgs e)
+        {
+            string path = _txtExcelPath.Text.Trim();
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             {
-                MessageBox.Show("Please select a valid CSV or Excel file first.", "File Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("Please select a valid Excel or CSV file.", "Load Excel", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             try
             {
-                lblProgress.Text = "Reading file...";
-                progressBarImport.Value = 0;
-
-                // For Excel (.xlsx/.xls) files, let's inform the user how to convert to CSV or parse it.
-                // We will implement direct CSV parsing, which is extremely robust and does not require complex OLEDB installation on the client.
-                string ext = Path.GetExtension(path).ToLower();
-                if (ext == ".xlsx" || ext == ".xls")
+                Cursor.Current = Cursors.WaitCursor;
+                DataTable loaded = ReadInputFile(path, _txtSheetName.Text.Trim());
+                if (loaded == null || loaded.Rows.Count == 0)
                 {
-                    MessageBox.Show(
-                        "Excel (.xlsx/.xls) files will be parsed using OLEDB. " +
-                        "If you encounter compatibility errors, please save your spreadsheet as a 'CSV (Comma Delimited) (*.csv)' file and select it instead.",
-                        "Excel Notice", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    
-                    // Try to parse using OLEDB
-                    LoadExcelViaOleDb(path);
+                    MessageBox.Show("No rows found in the selected file/sheet.", "Load Excel", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                string table = Convert.ToString(_cmbImportTable.Value) ?? "ITEM";
+                bool isMerge = string.Equals(Convert.ToString(_cmbDuplicateMode.Value), "Merge", StringComparison.OrdinalIgnoreCase);
+
+                if (string.Equals(table, "ITEM", StringComparison.OrdinalIgnoreCase))
+                {
+                    LoadAndValidateItems(loaded, isMerge);
                 }
                 else
                 {
-                    // Parse standard CSV
-                    _parsedFileData = ExcelImportRepository.CSVHelper.ReadCSV(path);
-                    if (_parsedFileData.Count > 0)
+                    var split = _masterRepo.ValidatePartyTable(table, loaded, isMerge);
+                    _validPartyTable = split.ValidTable;
+                    _validItemRows.Clear();
+
+                    _gridImportedData.DataSource = split.ValidTable;
+                    _gridProblemData.DataSource = split.ProblemTable;
+                    _lblImportedHeader.Text = $"  Imported Data (Valid Rows: {split.ValidTable.Rows.Count})";
+                    _lblProblemHeader.Text = $"  Problem Data (Invalid / Duplicate Rows: {split.ProblemTable.Rows.Count})";
+                    _btnImport.Enabled = split.ValidTable.Rows.Count > 0;
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error loading file: {ex.Message}", "Load Excel Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                Cursor.Current = Cursors.Default;
+            }
+        }
+
+        private void LoadAndValidateItems(DataTable loaded, bool isMerge)
+        {
+            _itemImportRepo.LoadDBCaches();
+            var rawRows = new List<ExcelImportRepository.ImportRow>();
+            int idx = 0;
+
+            foreach (DataRow dr in loaded.Rows)
+            {
+                idx++;
+                var row = new ExcelImportRepository.ImportRow
+                {
+                    RowIndex = idx,
+                    Barcode = GetColVal(dr, "Barcode", "IM_ITEMNO", "BarCode"),
+                    Description = GetColVal(dr, "Description", "IM_DESCRIPTION", "ItemName"),
+                    ItemType = GetColVal(dr, "ItemType", "IM_TYPE"),
+                    Category = GetColVal(dr, "Category", "IM_CATEGORY"),
+                    Brand = GetColVal(dr, "Brand", "IM_BRAND"),
+                    Group = GetColVal(dr, "Group", "IM_GROUP"),
+                    Unit = GetColVal(dr, "Unit", "UOM", "BaseUnit"),
+                    Packing = ParseDbl(GetColVal(dr, "Packing"), 1.0),
+                    Cost = ParseDbl(GetColVal(dr, "Cost", "IM_UNITCOST"), 0.0),
+                    RetailPrice = ParseDbl(GetColVal(dr, "RetailPrice", "IM_SALESPRICE", "SellingPrice"), 0.0),
+                    WholeSalePrice = ParseDbl(GetColVal(dr, "WholeSalePrice"), 0.0),
+                    MRP = ParseDbl(GetColVal(dr, "MRP"), 0.0),
+                    CardPrice = ParseDbl(GetColVal(dr, "CardPrice"), 0.0),
+                    CreditPrice = ParseDbl(GetColVal(dr, "CreditPrice"), 0.0),
+                    StaffPrice = ParseDbl(GetColVal(dr, "StaffPrice"), 0.0),
+                    MinPrice = ParseDbl(GetColVal(dr, "MinPrice"), 0.0),
+                    OpnStk = ParseDbl(GetColVal(dr, "OpnStk", "OpeningStock"), 0.0),
+                    ReOrder = ParseDbl(GetColVal(dr, "ReOrder", "IM_QTYALERT"), 0.0),
+                    TaxType = GetColVal(dr, "TaxType"),
+                    TaxPer = ParseDbl(GetColVal(dr, "TaxPer"), 0.0),
+                    HSNCode = GetColVal(dr, "HSNCode"),
+                    OrderCycleDays = (int)ParseDbl(GetColVal(dr, "OrderCycleDays"), 7),
+                    BoxQty = ParseDbl(GetColVal(dr, "BoxQty"), 1.0),
+                    Perishable = GetColVal(dr, "Perishable")
+                };
+                if (string.IsNullOrWhiteSpace(row.Perishable)) row.Perishable = "N";
+                rawRows.Add(row);
+            }
+
+            var seenBarcodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in rawRows)
+            {
+                var errs = new List<string>();
+                if (string.IsNullOrWhiteSpace(r.Barcode))
+                    errs.Add("Missing Barcode.");
+                else if (!seenBarcodes.Add(r.Barcode))
+                    errs.Add($"Duplicate Barcode '{r.Barcode}' in file.");
+                else if (!isMerge && _itemImportRepo.ExistingBarcodes.Contains(r.Barcode))
+                    errs.Add($"Barcode '{r.Barcode}' already exists (Duplicate=Skip).");
+
+                if (string.IsNullOrWhiteSpace(r.Description))
+                    errs.Add("Missing Description.");
+
+                if (errs.Count > 0)
+                {
+                    r.HasError = true;
+                    r.StatusMessage = string.Join(" | ", errs);
+                }
+            }
+
+            var validList = rawRows.Where(r => !r.HasError).ToList();
+            var problemList = rawRows.Where(r => r.HasError).ToList();
+            _validItemRows = validList;
+            _validPartyTable = null;
+
+            _gridImportedData.DataSource = BuildItemGridTable(validList, false);
+            _gridProblemData.DataSource = BuildItemGridTable(problemList, true);
+            _lblImportedHeader.Text = $"  Imported Data (Valid Rows: {validList.Count})";
+            _lblProblemHeader.Text = $"  Problem Data (Invalid / Duplicate Rows: {problemList.Count})";
+            _btnImport.Enabled = validList.Count > 0;
+        }
+
+        private static DataTable BuildItemGridTable(List<ExcelImportRepository.ImportRow> rows, bool includeProblemReason)
+        {
+            var dt = new DataTable();
+            dt.Columns.Add("RowNo", typeof(int));
+            if (includeProblemReason) dt.Columns.Add("ProblemReason", typeof(string));
+            dt.Columns.Add("Barcode", typeof(string));
+            dt.Columns.Add("Description", typeof(string));
+            dt.Columns.Add("ItemType", typeof(string));
+            dt.Columns.Add("Category", typeof(string));
+            dt.Columns.Add("Brand", typeof(string));
+            dt.Columns.Add("Group", typeof(string));
+            dt.Columns.Add("Unit", typeof(string));
+            dt.Columns.Add("Packing", typeof(double));
+            dt.Columns.Add("Cost", typeof(double));
+            dt.Columns.Add("RetailPrice", typeof(double));
+            dt.Columns.Add("WholeSalePrice", typeof(double));
+            dt.Columns.Add("MRP", typeof(double));
+            dt.Columns.Add("CardPrice", typeof(double));
+            dt.Columns.Add("CreditPrice", typeof(double));
+            dt.Columns.Add("StaffPrice", typeof(double));
+            dt.Columns.Add("MinPrice", typeof(double));
+            dt.Columns.Add("OpnStk", typeof(double));
+            dt.Columns.Add("ReOrder", typeof(double));
+            dt.Columns.Add("TaxType", typeof(string));
+            dt.Columns.Add("TaxPer", typeof(double));
+            dt.Columns.Add("HSNCode", typeof(string));
+            dt.Columns.Add("OrderCycleDays", typeof(int));
+            dt.Columns.Add("BoxQty", typeof(double));
+            dt.Columns.Add("Perishable", typeof(string));
+
+            foreach (var r in rows)
+            {
+                if (includeProblemReason)
+                {
+                    dt.Rows.Add(r.RowIndex, r.StatusMessage, r.Barcode, r.Description, r.ItemType, r.Category, r.Brand, r.Group,
+                        r.Unit, r.Packing, r.Cost, r.RetailPrice, r.WholeSalePrice, r.MRP, r.CardPrice, r.CreditPrice,
+                        r.StaffPrice, r.MinPrice, r.OpnStk, r.ReOrder, r.TaxType, r.TaxPer, r.HSNCode, r.OrderCycleDays, r.BoxQty, r.Perishable);
+                }
+                else
+                {
+                    dt.Rows.Add(r.RowIndex, r.Barcode, r.Description, r.ItemType, r.Category, r.Brand, r.Group,
+                        r.Unit, r.Packing, r.Cost, r.RetailPrice, r.WholeSalePrice, r.MRP, r.CardPrice, r.CreditPrice,
+                        r.StaffPrice, r.MinPrice, r.OpnStk, r.ReOrder, r.TaxType, r.TaxPer, r.HSNCode, r.OrderCycleDays, r.BoxQty, r.Perishable);
+                }
+            }
+            return dt;
+        }
+
+        private void BtnImport_Click(object sender, EventArgs e)
+        {
+            string table = Convert.ToString(_cmbImportTable.Value) ?? "ITEM";
+            bool isMerge = string.Equals(Convert.ToString(_cmbDuplicateMode.Value), "Merge", StringComparison.OrdinalIgnoreCase);
+
+            try
+            {
+                Cursor.Current = Cursors.WaitCursor;
+                _btnImport.Enabled = false;
+
+                if (string.Equals(table, "ITEM", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (_validItemRows == null || _validItemRows.Count == 0) return;
+                    var res = _itemImportRepo.ImportProducts(_validItemRows, isMerge ? "Merge" : "Skip", true, false, null);
+                    var failed = res.Rows.Where(x => x.HasError).ToList();
+                    MessageBox.Show(
+                        $"Item Import Completed!\n\nCreated: {res.NewItemsCreated}\nUpdated: {res.ItemsUpdated}\nSucceeded: {res.SucceededCount}\nFailed: {res.FailedCount}",
+                        "Import Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    if (failed.Count > 0)
                     {
-                        _fileHeaders = _parsedFileData[0];
-                        _parsedFileData.RemoveAt(0); // Remove header row
-                        BuildMappingControls();
+                        _gridProblemData.DataSource = BuildItemGridTable(failed, true);
+                        _lblProblemHeader.Text = $"  Problem Data (Failed Rows: {failed.Count})";
                     }
                     else
                     {
-                        throw new Exception("The CSV file is empty.");
+                        ResetImportGrids();
                     }
-                }
-
-                lblProgress.Text = $"Loaded {_parsedFileData.Count} rows from sheet.";
-            }
-            catch (Exception ex)
-            {
-                lblProgress.Text = "Load failed.";
-                MessageBox.Show($"Failed to load file: {ex.Message}\n\n" +
-                                "If this is an Excel file, we highly recommend saving it as a CSV (Comma Delimited) file and trying again.", 
-                                "Load Failure", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        private void LoadExcelViaOleDb(string filePath)
-        {
-            string connString = string.Empty;
-            string ext = Path.GetExtension(filePath).ToLower();
-
-            if (ext == ".xls")
-            {
-                connString = $"Provider=Microsoft.Jet.OLEDB.4.0;Data Source={filePath};Extended Properties=\"Excel 8.0;HDR=Yes;IMEX=1\"";
-            }
-            else if (ext == ".xlsx")
-            {
-                connString = $"Provider=Microsoft.ACE.OLEDB.12.0;Data Source={filePath};Extended Properties=\"Excel 12.0 Xml;HDR=Yes;IMEX=1\"";
-            }
-
-            using (System.Data.OleDb.OleDbConnection conn = new System.Data.OleDb.OleDbConnection(connString))
-            {
-                conn.Open();
-                DataTable dtSchema = conn.GetOleDbSchemaTable(System.Data.OleDb.OleDbSchemaGuid.Tables, null);
-                if (dtSchema == null || dtSchema.Rows.Count == 0)
-                    throw new Exception("Could not find any sheets in the Excel file.");
-
-                string sheetName = dtSchema.Rows[0]["TABLE_NAME"].ToString();
-                
-                using (System.Data.OleDb.OleDbCommand cmd = new System.Data.OleDb.OleDbCommand($"SELECT * FROM [{sheetName}]", conn))
-                {
-                    using (System.Data.OleDb.OleDbDataAdapter da = new System.Data.OleDb.OleDbDataAdapter(cmd))
-                    {
-                        DataTable dt = new DataTable();
-                        da.Fill(dt);
-
-                        _fileHeaders = dt.Columns.Cast<DataColumn>().Select(c => c.ColumnName).ToArray();
-                        _parsedFileData.Clear();
-                        
-                        foreach (DataRow row in dt.Rows)
-                        {
-                            string[] fields = row.ItemArray.Select(x => Convert.ToString(x)).ToArray();
-                            _parsedFileData.Add(fields);
-                        }
-
-                        BuildMappingControls();
-                    }
-                }
-            }
-        }
-
-        private void BuildMappingControls()
-        {
-            ResetMappingPanel();
-
-            // Target fields we expect
-            string[] targetFields = new string[]
-            {
-                "Barcode", "Description", "ItemType", "Category", "Brand", "Group", "Unit", "Packing",
-                "IsBaseUnit", "Cost", "RetailPrice", "WholeSalePrice", "MRP", "CardPrice", "CreditPrice",
-                "StaffPrice", "MinPrice", "OpeningStock", "ReorderLevel", "TaxType", "TaxPer", "HSNCode",
-                "AlternativeBarcodes", "OrderCycleDays", "BoxQty", "Perishable"
-            };
-
-            TableLayoutPanel tlp = new TableLayoutPanel();
-            tlp.ColumnCount = 2;
-            tlp.RowCount = targetFields.Length;
-            tlp.AutoScroll = true;
-            tlp.Dock = DockStyle.Fill;
-            tlp.Padding = new Padding(10);
-            tlp.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(SizeType.Percent, 45F));
-            tlp.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(SizeType.Percent, 55F));
-
-            // Modern row height with nice spacing
-            for (int i = 0; i < targetFields.Length; i++)
-            {
-                tlp.RowStyles.Add(new RowStyle(SizeType.Absolute, 32F));
-            }
-
-            for (int i = 0; i < targetFields.Length; i++)
-            {
-                string target = targetFields[i];
-                
-                // Infragistics UltraLabel for dynamic layout mapping labels
-                UltraLabel lbl = new UltraLabel();
-                lbl.Text = target + (IsFieldRequired(target) ? " *" : "");
-                lbl.Font = new Font("Segoe UI", 9F, IsFieldRequired(target) ? FontStyle.Bold : FontStyle.Regular);
-                lbl.Appearance.TextVAlign = VAlign.Middle;
-                if (IsFieldRequired(target))
-                {
-                    lbl.Appearance.ForeColor = Color.FromArgb(220, 38, 38); // Slate rose red
                 }
                 else
                 {
-                    lbl.Appearance.ForeColor = Color.FromArgb(71, 85, 105); // Slate dark gray
+                    if (_validPartyTable == null || _validPartyTable.Rows.Count == 0) return;
+                    var res = _masterRepo.ImportParties(table, _validPartyTable);
+                    string msg = $"{table} Import Completed!\n\nImported: {res.SuccessCount}\nSkipped: {res.SkippedCount}\nErrors: {res.Errors.Count}";
+                    if (res.Errors.Count > 0) msg += "\n\n" + string.Join("\n", res.Errors.Take(10));
+                    MessageBox.Show(msg, "Import Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    ResetImportGrids();
                 }
-                lbl.Dock = DockStyle.Fill;
-                tlp.Controls.Add(lbl, 0, i);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Import failed: {ex.Message}", "Import Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                Cursor.Current = Cursors.Default;
+            }
+        }
 
-                // Modernized flat UltraComboEditor controls
-                UltraComboEditor cmb = new UltraComboEditor();
-                cmb.DropDownStyle = DropDownStyle.DropDownList;
-                cmb.Dock = DockStyle.Fill;
-                cmb.UseOsThemes = DefaultableBoolean.False;
-                cmb.ButtonStyle = UIElementButtonStyle.Flat;
-                cmb.Appearance.BorderColor = Color.FromArgb(203, 213, 225); // Slate 300 border
-                cmb.Appearance.FontData.Name = "Segoe UI";
-                cmb.Appearance.FontData.SizeInPoints = 9F;
-                cmb.Items.Add("[Select Source Column]");
-                
-                foreach (var header in _fileHeaders)
-                    cmb.Items.Add(header);
+        #endregion
 
-                cmb.SelectedIndex = 0;
-                
-                // Store in dictionary
-                _mappingDropdowns[target] = cmb;
-                tlp.Controls.Add(cmb, 1, i);
+        #region Tab 2: Export
+
+        private void BuildExportTab(UltraTabPageControl page)
+        {
+            page.BackColor = FormBackColor;
+
+            // Top bar
+            var topBar = new UltraPanel { Dock = DockStyle.Top, Height = 68, UseAppStyling = false, UseOsThemes = DefaultableBoolean.False };
+            topBar.Appearance.BackColor = PanelBackColor;
+            topBar.Appearance.BorderColor = BorderBlue;
+            topBar.BorderStyle = UIElementBorderStyle.Solid;
+
+            var lblTable = CreateLabel("Table Name", 12, 12);
+            _cmbExportTable = CreateCombo(100, 8, 165);
+            _cmbExportTable.Items.Add("ITEM", "ITEM");
+            _cmbExportTable.Items.Add("VENDOR", "VENDOR");
+            _cmbExportTable.Items.Add("CUSTOMER", "CUSTOMER");
+            _cmbExportTable.Value = "ITEM";
+            _cmbExportTable.ValueChanged += (s, e) => LoadExportColumnsForSelectedTable();
+
+            _lblItemType = CreateLabel("Item Type", 285, 12);
+            _cmbItemType = CreateCombo(360, 8, 220);
+            _cmbItemType.Items.Add("ALL", "ALL ITEM TYPES");
+            _cmbItemType.Items.Add("Stock Item", "STOCK ITEM");
+            _cmbItemType.Items.Add("Service Item", "SERVICE ITEM");
+            _cmbItemType.Value = "ALL";
+
+            _btnSelectAllCols = CreateActionButton("Select All", 12, 37, 110, 25);
+            _btnSelectAllCols.Click += (s, e) =>
+            {
+                if (_dtTableColumns == null) return;
+                bool selectAll = string.Equals(_btnSelectAllCols.Text, "Select All", StringComparison.OrdinalIgnoreCase);
+                foreach (DataRow r in _dtTableColumns.Rows) r["Selection"] = selectAll;
+                _btnSelectAllCols.Text = selectAll ? "Unselect All" : "Select All";
+            };
+
+            topBar.ClientArea.Controls.AddRange(new Control[] { lblTable, _cmbExportTable, _lblItemType, _cmbItemType, _btnSelectAllCols });
+
+            // Middle Dual-List Column Picker
+            var pickerPanel = new Panel { Dock = DockStyle.Top, Height = 230, BackColor = FormBackColor, Padding = new Padding(8, 6, 8, 4) };
+
+            var leftBox = new Panel { Dock = DockStyle.Left, Width = 540, BackColor = FormBackColor };
+            var lblLeft = new Label { Dock = DockStyle.Top, Height = 22, Text = "Table Columns", Font = new Font("Segoe UI", 9.5F, FontStyle.Bold), ForeColor = ControlTextColor };
+            _gridTableColumns = new UltraGrid { Dock = DockStyle.Fill };
+            StyleGrid(_gridTableColumns);
+            _gridTableColumns.DisplayLayout.Override.AllowUpdate = DefaultableBoolean.True;
+            _gridTableColumns.DisplayLayout.Override.CellClickAction = CellClickAction.EditAndSelectText;
+            leftBox.Controls.Add(_gridTableColumns);
+            leftBox.Controls.Add(lblLeft);
+
+            var midBtns = new Panel { Dock = DockStyle.Left, Width = 58, BackColor = FormBackColor };
+            _btnMoveRight = CreateActionButton(">", 10, 52, 38, 28);
+            _btnMoveLeft = CreateActionButton("<", 10, 96, 38, 28);
+            _btnMoveAllLeft = CreateActionButton("<<", 10, 132, 38, 28);
+            _btnMoveRight.Click += BtnMoveRight_Click;
+            _btnMoveLeft.Click += BtnMoveLeft_Click;
+            _btnMoveAllLeft.Click += (s, e) => { _dtExportColumns?.Rows.Clear(); _gridExportPreview.DataSource = null; if (_lblExportRowCount != null) _lblExportRowCount.Text = ""; };
+            midBtns.Controls.AddRange(new Control[] { _btnMoveRight, _btnMoveLeft, _btnMoveAllLeft });
+
+            var rightBox = new Panel { Dock = DockStyle.Fill, BackColor = FormBackColor };
+            var lblRight = new Label { Dock = DockStyle.Top, Height = 22, Text = "Export Column", Font = new Font("Segoe UI", 9.5F, FontStyle.Bold), ForeColor = ControlTextColor };
+            _gridExportColumns = new UltraGrid { Dock = DockStyle.Fill };
+            StyleGrid(_gridExportColumns);
+            _gridExportColumns.DisplayLayout.Override.AllowUpdate = DefaultableBoolean.True;
+            _gridExportColumns.DisplayLayout.Override.CellClickAction = CellClickAction.EditAndSelectText;
+            rightBox.Controls.Add(_gridExportColumns);
+            rightBox.Controls.Add(lblRight);
+
+            pickerPanel.Controls.Add(rightBox);
+            pickerPanel.Controls.Add(midBtns);
+            pickerPanel.Controls.Add(leftBox);
+
+            // Refresh Bar
+            var refreshBar = new Panel { Dock = DockStyle.Top, Height = 36, BackColor = FormBackColor, Padding = new Padding(8, 4, 8, 4) };
+            _btnRefreshExport = CreateActionButton("Refresh", 8, 4, 110, 28);
+            _btnRefreshExport.Click += BtnRefreshExport_Click;
+            _lblExportRowCount = new Label
+            {
+                Location = new Point(128, 9),
+                AutoSize = true,
+                Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+                ForeColor = Color.FromArgb(40, 80, 140),
+                Text = ""
+            };
+            refreshBar.Controls.Add(_btnRefreshExport);
+            refreshBar.Controls.Add(_lblExportRowCount);
+
+            // Bottom Export Bar
+            var bottomBar = new UltraPanel { Dock = DockStyle.Bottom, Height = 40, UseAppStyling = false, UseOsThemes = DefaultableBoolean.False };
+            bottomBar.Appearance.BackColor = PanelBackColor;
+            bottomBar.Appearance.BorderColor = BorderBlue;
+            bottomBar.BorderStyle = UIElementBorderStyle.Solid;
+            _btnExportFile = CreateActionButton("Export", 10, 6, 120, 28);
+            _btnExportFile.Click += BtnExportFile_Click;
+            bottomBar.ClientArea.Controls.Add(_btnExportFile);
+
+            // Preview Grid
+            _gridExportPreview = new UltraGrid { Dock = DockStyle.Fill };
+            StyleGrid(_gridExportPreview);
+
+            page.Controls.Add(_gridExportPreview);
+            page.Controls.Add(refreshBar);
+            page.Controls.Add(pickerPanel);
+            page.Controls.Add(topBar);
+            page.Controls.Add(bottomBar);
+        }
+
+        private void LoadExportColumnsForSelectedTable()
+        {
+            string table = Convert.ToString(_cmbExportTable?.Value) ?? "ITEM";
+            bool isItem = string.Equals(table, "ITEM", StringComparison.OrdinalIgnoreCase);
+            _lblItemType.Visible = isItem;
+            _cmbItemType.Visible = isItem;
+
+            _dtTableColumns = new DataTable();
+            _dtTableColumns.Columns.Add("Selection", typeof(bool));
+            _dtTableColumns.Columns.Add("Column", typeof(string));
+            _dtTableColumns.Columns.Add("Description", typeof(string));
+            _dtTableColumns.Columns.Add("DefaultExportName", typeof(string));
+
+            foreach (var c in _masterRepo.GetColumnsForTable(table))
+            {
+                _dtTableColumns.Rows.Add(false, c.ColumnName, c.Description, c.DefaultExportName);
             }
 
-            pnlMappingGrid.ClientArea.Controls.Add(tlp);
-            btnAutoMap_Click(this, EventArgs.Empty); // Auto map columns
+            _dtExportColumns = new DataTable();
+            _dtExportColumns.Columns.Add("Column", typeof(string));
+            _dtExportColumns.Columns.Add("Export Name", typeof(string));
 
-            btnPreview.Enabled = true;
-            lblStats.Text = $"File loaded. Please verify the column mappings and click 'Validate & Preview'.";
-        }
-
-        private bool IsFieldRequired(string target)
-        {
-            return target == "Barcode" || target == "Description" || target == "Cost" || target == "RetailPrice";
-        }
-
-        private void btnAutoMap_Click(object sender, EventArgs e)
-        {
-            foreach (var kvp in _mappingDropdowns)
+            _gridTableColumns.DataSource = _dtTableColumns;
+            if (_gridTableColumns.DisplayLayout.Bands.Count > 0)
             {
-                string target = kvp.Key.ToLower();
-                UltraComboEditor cmb = kvp.Value;
+                var b = _gridTableColumns.DisplayLayout.Bands[0];
+                b.Columns["Selection"].Width = 65;
+                b.Columns["Column"].Width = 150;
+                b.Columns["Column"].CellActivation = Activation.NoEdit;
+                b.Columns["Description"].Width = 285;
+                b.Columns["Description"].CellActivation = Activation.NoEdit;
+                b.Columns["DefaultExportName"].Hidden = true;
+            }
 
-                // Try to find matching column header
-                for (int i = 1; i < cmb.Items.Count; i++)
+            _gridExportColumns.DataSource = _dtExportColumns;
+            if (_gridExportColumns.DisplayLayout.Bands.Count > 0)
+            {
+                var b = _gridExportColumns.DisplayLayout.Bands[0];
+                b.Columns["Column"].Width = 180;
+                b.Columns["Column"].CellActivation = Activation.NoEdit;
+                b.Columns["Export Name"].Width = 240;
+            }
+
+            _dtExportPreview = null;
+            _gridExportPreview.DataSource = null;
+            if (_lblExportRowCount != null) _lblExportRowCount.Text = "";
+            if (_btnSelectAllCols != null) _btnSelectAllCols.Text = "Select All";
+        }
+
+        private void BtnMoveRight_Click(object sender, EventArgs e)
+        {
+            if (_dtTableColumns == null || _dtExportColumns == null) return;
+            _gridTableColumns.UpdateData();
+
+            var existing = new HashSet<string>(
+                _dtExportColumns.Rows.Cast<DataRow>().Select(r => Convert.ToString(r["Column"])),
+                StringComparer.OrdinalIgnoreCase);
+
+            foreach (DataRow r in _dtTableColumns.Rows)
+            {
+                if (r["Selection"] != DBNull.Value && Convert.ToBoolean(r["Selection"]))
                 {
-                    string option = cmb.Items[i].ToString().ToLower().Replace(" ", "").Replace("_", "");
-                    if (option == target ||
-                        (target == "alternativebarcodes" && (option == "alternativebarcode" || option == "alternatebarcode" || option == "alternatebarcodes" || option == "altbarcodes" || option == "altbarcode")) ||
-                        (target == "ordercycledays" && (option == "ordercycledays" || option == "ordercycle" || option == "reordercycle" || option == "cycle")) ||
-                        (target == "boxqty" && (option == "boxqty" || option == "boxquantity" || option == "boxpack")) ||
-                        (target == "perishable" && (option == "perishable" || option == "isperishable")) ||
-                        (target == "description" && (option == "itemname" || option == "name" || option == "desc" || option == "productname")) ||
-                        (target == "retailprice" && (option == "sellingprice" || option == "price" || option == "retail" || option == "walkinprice")) ||
-                        (target == "cost" && (option == "costprice" || option == "purchaseprice" || option == "unitcost")) ||
-                        (target == "openingstock" && (option == "stock" || option == "qty" || option == "quantity" || option == "opnstk")) ||
-                        (target == "reorderlevel" && (option == "reorder" || option == "reorderqty")) ||
-                        (target == "taxper" && (option == "tax%" || option == "taxpercentage" || option == "taxrate" || option == "gst" || option == "vat")))
+                    string col = Convert.ToString(r["Column"]);
+                    if (!existing.Contains(col))
                     {
-                        cmb.SelectedIndex = i;
-                        break;
+                        _dtExportColumns.Rows.Add(col, Convert.ToString(r["DefaultExportName"]));
+                        existing.Add(col);
                     }
+                    r["Selection"] = false;
                 }
             }
         }
 
-        private void btnPreview_Click(object sender, EventArgs e)
+        private void BtnMoveLeft_Click(object sender, EventArgs e)
         {
-            // Validate that required fields are mapped
-            if (_mappingDropdowns["Barcode"].SelectedIndex == 0 ||
-                _mappingDropdowns["Description"].SelectedIndex == 0 ||
-                _mappingDropdowns["Cost"].SelectedIndex == 0 ||
-                _mappingDropdowns["RetailPrice"].SelectedIndex == 0)
+            if (_dtExportColumns == null || _gridExportColumns.ActiveRow == null || !_gridExportColumns.ActiveRow.IsDataRow) return;
+            int idx = _gridExportColumns.ActiveRow.ListIndex;
+            if (idx >= 0 && idx < _dtExportColumns.Rows.Count)
+                _dtExportColumns.Rows.RemoveAt(idx);
+        }
+
+        private void BtnRefreshExport_Click(object sender, EventArgs e)
+        {
+            _gridExportColumns.UpdateData();
+            if (_dtExportColumns == null || _dtExportColumns.Rows.Count == 0)
             {
-                MessageBox.Show("Please map all required columns (*):\n- Barcode\n- Description/Name\n- Cost\n- RetailPrice", 
-                                "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("Please move at least one column to 'Export Column' first.", "Export", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            _validationRows.Clear();
-            _failedRows.Clear();
-
-            bool altBarcodesMapped = _mappingDropdowns.TryGetValue("AlternativeBarcodes", out UltraComboEditor altCmb) && altCmb.SelectedIndex > 0;
-            bool orderCycleDaysMapped = _mappingDropdowns.TryGetValue("OrderCycleDays", out UltraComboEditor ocdCmb) && ocdCmb.SelectedIndex > 0;
-            bool boxQtyMapped = _mappingDropdowns.TryGetValue("BoxQty", out UltraComboEditor bqCmb) && bqCmb.SelectedIndex > 0;
-            bool perishableMapped = _mappingDropdowns.TryGetValue("Perishable", out UltraComboEditor pCmb) && pCmb.SelectedIndex > 0;
-
-            // Populate rows from mapping
-            for (int i = 0; i < _parsedFileData.Count; i++)
+            try
             {
-                string[] fileRow = _parsedFileData[i];
-                var row = new ExcelImportRepository.ImportRow();
+                Cursor.Current = Cursors.WaitCursor;
+                string table = Convert.ToString(_cmbExportTable.Value) ?? "ITEM";
+                string itemType = Convert.ToString(_cmbItemType.Value) ?? "ALL";
 
-                row.RowIndex = i + 1;
-                row.Barcode = ExcelImportRepository.CleanImportedBarcode(GetMappedValue("Barcode", fileRow));
-                row.Description = GetMappedValue("Description", fileRow);
-                row.ItemType = GetMappedValue("ItemType", fileRow);
-                row.Category = GetMappedValue("Category", fileRow);
-                row.Brand = GetMappedValue("Brand", fileRow);
-                row.Group = GetMappedValue("Group", fileRow);
-                row.Unit = GetMappedValue("Unit", fileRow);
-                row.Packing = ParseDoubleValue(GetMappedValue("Packing", fileRow), 1.0);
-                row.IsBaseUnit = GetMappedValue("IsBaseUnit", fileRow);
-                if (string.IsNullOrWhiteSpace(row.IsBaseUnit))
-                {
-                    row.IsBaseUnit = (row.Packing == 1.0) ? "Y" : "N";
-                }
+                var mappings = _dtExportColumns.Rows.Cast<DataRow>()
+                    .Select(r => new MasterImportExportRepository.ExportColumnMapping
+                    {
+                        ColumnName = Convert.ToString(r["Column"]),
+                        ExportName = Convert.ToString(r["Export Name"])
+                    })
+                    .ToList();
 
-                row.Cost = ParseDoubleValue(GetMappedValue("Cost", fileRow), 0.0);
-                row.RetailPrice = ParseDoubleValue(GetMappedValue("RetailPrice", fileRow), 0.0);
-                row.WholeSalePrice = ParseDoubleValue(GetMappedValue("WholeSalePrice", fileRow), row.RetailPrice);
-                row.MRP = ParseDoubleValue(GetMappedValue("MRP", fileRow), row.RetailPrice);
-                row.CardPrice = ParseDoubleValue(GetMappedValue("CardPrice", fileRow), row.RetailPrice);
-                row.CreditPrice = ParseDoubleValue(GetMappedValue("CreditPrice", fileRow), row.RetailPrice);
-                row.StaffPrice = ParseDoubleValue(GetMappedValue("StaffPrice", fileRow), row.RetailPrice);
-                row.MinPrice = ParseDoubleValue(GetMappedValue("MinPrice", fileRow), row.RetailPrice);
-
-                row.OpnStk = ParseDoubleValue(GetMappedValue("OpeningStock", fileRow), 0.0);
-                row.ReOrder = ParseDoubleValue(GetMappedValue("ReorderLevel", fileRow), 0.0);
-                row.TaxType = GetMappedValue("TaxType", fileRow);
-                row.TaxPer = ParseDoubleValue(GetMappedValue("TaxPer", fileRow), 0.0);
-                row.HSNCode = ExcelImportRepository.CleanImportedBarcode(GetMappedValue("HSNCode", fileRow));
-                row.AlternativeBarcodes = altBarcodesMapped ? ExcelImportRepository.CleanAlternativeBarcodes(GetMappedValue("AlternativeBarcodes", fileRow)) : null;
-                row.OrderCycleDays = orderCycleDaysMapped ? ParseIntValue(GetMappedValue("OrderCycleDays", fileRow), 7) : -99;
-                row.BoxQty = boxQtyMapped ? ParseDoubleValue(GetMappedValue("BoxQty", fileRow), 1.0) : -99.0;
-                row.Perishable = perishableMapped ? GetMappedValue("Perishable", fileRow) : null;
-
-                _validationRows.Add(row);
+                _dtExportPreview = _masterRepo.GetExportData(table, itemType, mappings);
+                _gridExportPreview.DataSource = _dtExportPreview;
+                if (_lblExportRowCount != null)
+                    _lblExportRowCount.Text = $"Total Rows: {_dtExportPreview.Rows.Count:N0}";
             }
-
-            string duplicateBehavior = cmbDuplicateBehavior.SelectedItem?.ToString() ?? "Skip";
-            bool autoCreate = chkAutoCreate.Checked;
-            bool autoGenerateBarcodes = chkAutoGenerateBarcodes.Checked;
-
-            // Run validation
-            btnPreview.Enabled = false;
-            btnImport.Enabled = false;
-            btnBrowse.Enabled = false;
-            btnLoad.Enabled = false;
-
-            lblProgress.Text = "Validating data...";
-            progressBarImport.Value = 0;
-            bgWorkerValidate.RunWorkerAsync(new object[] { duplicateBehavior, autoCreate, autoGenerateBarcodes });
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error loading export data: {ex.Message}", "Refresh Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                Cursor.Current = Cursors.Default;
+            }
         }
 
-        private string GetMappedValue(string targetField, string[] fileRow)
+        private void BtnExportFile_Click(object sender, EventArgs e)
         {
-            if (_mappingDropdowns.TryGetValue(targetField, out UltraComboEditor cmb) && cmb.SelectedIndex > 0)
+            if (_dtExportPreview == null || _dtExportPreview.Rows.Count == 0)
             {
-                int fileColIndex = cmb.SelectedIndex - 1;
-                if (fileColIndex < fileRow.Length)
+                BtnRefreshExport_Click(sender, e);
+                if (_dtExportPreview == null || _dtExportPreview.Rows.Count == 0) return;
+            }
+
+            string table = Convert.ToString(_cmbExportTable.Value) ?? "ITEM";
+            using (var dlg = new SaveFileDialog
+            {
+                Title = "Export Data",
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx|CSV File (*.csv)|*.csv",
+                FileName = $"{table}_Export_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx"
+            })
+            {
+                if (dlg.ShowDialog() != DialogResult.OK) return;
+                if (dlg.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+                    WriteCsv(_dtExportPreview, dlg.FileName);
+                else
+                    WriteXlsx(_dtExportPreview, dlg.FileName, table);
+
+                MessageBox.Show($"Exported {_dtExportPreview.Rows.Count} rows successfully!", "Export Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        #endregion
+
+        #region File I/O & UI Helpers
+
+        private DataTable ReadInputFile(string filePath, string sheetName)
+        {
+            if (filePath.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+                return ReadCsv(filePath);
+
+            if (filePath.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
+            {
+                try { return ReadXlsx(filePath, sheetName); } catch { }
+            }
+
+            // Detect SpreadsheetML XML (.xls generated by Generate Sample Format / Export)
+            try
+            {
+                using (var sr = new StreamReader(filePath, Encoding.UTF8, true))
                 {
-                    return fileRow[fileColIndex];
+                    char[] buf = new char[256];
+                    int n = sr.Read(buf, 0, buf.Length);
+                    string head = new string(buf, 0, n).TrimStart();
+                    if (head.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase) ||
+                        head.StartsWith("<Workbook", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return ReadExcelXml(filePath, sheetName);
+                    }
+                }
+            }
+            catch { }
+
+            string ext = Path.GetExtension(filePath).ToLowerInvariant();
+            string connStr = ext == ".xls"
+                ? $"Provider=Microsoft.Jet.OLEDB.4.0;Data Source={filePath};Extended Properties='Excel 8.0;HDR=YES;IMEX=1';"
+                : $"Provider=Microsoft.ACE.OLEDB.12.0;Data Source={filePath};Extended Properties='Excel 12.0 Xml;HDR=YES;IMEX=1';";
+
+            using (var conn = new OleDbConnection(connStr))
+            {
+                conn.Open();
+                DataTable schema = conn.GetOleDbSchemaTable(OleDbSchemaGuid.Tables, null);
+                if (schema == null || schema.Rows.Count == 0) return new DataTable();
+
+                string targetSheet = null;
+                if (!string.IsNullOrWhiteSpace(sheetName))
+                {
+                    string expected = sheetName.Trim().TrimEnd('$') + "$";
+                    foreach (DataRow r in schema.Rows)
+                    {
+                        string s = Convert.ToString(r["TABLE_NAME"]).Trim('\'');
+                        if (string.Equals(s, expected, StringComparison.OrdinalIgnoreCase))
+                        {
+                            targetSheet = Convert.ToString(r["TABLE_NAME"]);
+                            break;
+                        }
+                    }
+                }
+                if (targetSheet == null)
+                    targetSheet = Convert.ToString(schema.Rows[0]["TABLE_NAME"]);
+
+                using (var da = new OleDbDataAdapter($"SELECT * FROM [{targetSheet}]", conn))
+                {
+                    var dt = new DataTable();
+                    da.Fill(dt);
+                    return dt;
+                }
+            }
+        }
+
+        private static DataTable ReadExcelXml(string filePath, string sheetName)
+        {
+            var dt = new DataTable();
+            var doc = new System.Xml.XmlDocument();
+            doc.Load(filePath);
+
+            var nsmgr = new System.Xml.XmlNamespaceManager(doc.NameTable);
+            nsmgr.AddNamespace("ss", "urn:schemas-microsoft-com:office:spreadsheet");
+
+            System.Xml.XmlNode ws = null;
+            if (!string.IsNullOrWhiteSpace(sheetName))
+            {
+                ws = doc.SelectSingleNode($"//ss:Worksheet[@ss:Name='{sheetName.Replace("'", "")}']", nsmgr);
+            }
+            if (ws == null)
+            {
+                ws = doc.SelectSingleNode("//ss:Worksheet", nsmgr);
+            }
+            if (ws == null) return dt;
+
+            var rows = ws.SelectNodes(".//ss:Table/ss:Row", nsmgr);
+            if (rows == null || rows.Count == 0) return dt;
+
+            var headerCells = rows[0].SelectNodes("ss:Cell/ss:Data", nsmgr);
+            if (headerCells == null || headerCells.Count == 0) return dt;
+
+            foreach (System.Xml.XmlNode cell in headerCells)
+            {
+                string colName = string.IsNullOrWhiteSpace(cell.InnerText) ? $"Col{dt.Columns.Count + 1}" : cell.InnerText.Trim();
+                dt.Columns.Add(colName, typeof(string));
+            }
+
+            for (int r = 1; r < rows.Count; r++)
+            {
+                var cells = rows[r].SelectNodes("ss:Cell", nsmgr);
+                if (cells == null || cells.Count == 0) continue;
+
+                DataRow dr = dt.NewRow();
+                int colIdx = 0;
+                foreach (System.Xml.XmlNode cell in cells)
+                {
+                    var idxAttr = cell.Attributes?["ss:Index"];
+                    if (idxAttr != null && int.TryParse(idxAttr.Value, out int explicitIdx))
+                    {
+                        colIdx = explicitIdx - 1;
+                    }
+                    if (colIdx >= 0 && colIdx < dt.Columns.Count)
+                    {
+                        var dataNode = cell.SelectSingleNode("ss:Data", nsmgr);
+                        dr[colIdx] = dataNode != null ? dataNode.InnerText : string.Empty;
+                    }
+                    colIdx++;
+                }
+                dt.Rows.Add(dr);
+            }
+            return dt;
+        }
+
+        private static DataTable ReadCsv(string path)
+        {
+            var dt = new DataTable();
+            string[] lines = File.ReadAllLines(path, Encoding.UTF8);
+            if (lines.Length == 0) return dt;
+
+            string[] headers = ParseCsvLine(lines[0]);
+            foreach (string h in headers)
+                dt.Columns.Add(string.IsNullOrWhiteSpace(h) ? $"Col{dt.Columns.Count + 1}" : h.Trim(), typeof(string));
+
+            for (int i = 1; i < lines.Length; i++)
+            {
+                if (string.IsNullOrWhiteSpace(lines[i])) continue;
+                string[] vals = ParseCsvLine(lines[i]);
+                DataRow r = dt.NewRow();
+                for (int c = 0; c < dt.Columns.Count; c++)
+                    r[c] = c < vals.Length ? vals[c] : string.Empty;
+                dt.Rows.Add(r);
+            }
+            return dt;
+        }
+
+        private static string[] ParseCsvLine(string line)
+        {
+            var result = new List<string>();
+            var sb = new StringBuilder();
+            bool inQuotes = false;
+            for (int i = 0; i < line.Length; i++)
+            {
+                char ch = line[i];
+                if (ch == '"')
+                {
+                    if (inQuotes && i + 1 < line.Length && line[i + 1] == '"') { sb.Append('"'); i++; }
+                    else inQuotes = !inQuotes;
+                }
+                else if (ch == ',' && !inQuotes) { result.Add(sb.ToString()); sb.Clear(); }
+                else sb.Append(ch);
+            }
+            result.Add(sb.ToString());
+            return result.ToArray();
+        }
+
+        private static void WriteCsv(DataTable dt, string path)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine(string.Join(",", dt.Columns.Cast<DataColumn>().Select(c => "\"" + c.ColumnName.Replace("\"", "\"\"") + "\"")));
+            foreach (DataRow r in dt.Rows)
+                sb.AppendLine(string.Join(",", dt.Columns.Cast<DataColumn>().Select(c => "\"" + Convert.ToString(r[c]).Replace("\"", "\"\"") + "\"")));
+            File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+        }
+
+        private static void WriteXlsx(DataTable dt, string path, string sheetName)
+        {
+            string safeSheet = SecurityElement.Escape(string.IsNullOrWhiteSpace(sheetName) ? "Sheet1" : sheetName);
+            if (safeSheet.Length > 31) safeSheet = safeSheet.Substring(0, 31);
+
+            if (File.Exists(path)) File.Delete(path);
+            using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+            using (var zip = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                WriteZipEntry(zip, "[Content_Types].xml",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                    "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
+                    "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
+                    "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
+                    "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>" +
+                    "<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>" +
+                    "</Types>");
+
+                WriteZipEntry(zip, "_rels/.rels",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                    "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>" +
+                    "</Relationships>");
+
+                WriteZipEntry(zip, "xl/_rels/workbook.xml.rels",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                    "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>" +
+                    "</Relationships>");
+
+                WriteZipEntry(zip, "xl/workbook.xml",
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                    "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">" +
+                    $"<sheets><sheet name=\"{safeSheet}\" sheetId=\"1\" r:id=\"rId1\"/></sheets>" +
+                    "</workbook>");
+
+                var sb = new StringBuilder();
+                sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+                sb.Append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
+
+                int rowNum = 1;
+                sb.Append($"<row r=\"{rowNum}\">");
+                for (int c = 0; c < dt.Columns.Count; c++)
+                {
+                    string cellRef = GetExcelColName(c) + rowNum;
+                    string val = SecurityElement.Escape(dt.Columns[c].ColumnName ?? string.Empty);
+                    sb.Append($"<c r=\"{cellRef}\" t=\"inlineStr\"><is><t>{val}</t></is></c>");
+                }
+                sb.Append("</row>");
+
+                foreach (DataRow r in dt.Rows)
+                {
+                    rowNum++;
+                    sb.Append($"<row r=\"{rowNum}\">");
+                    for (int c = 0; c < dt.Columns.Count; c++)
+                    {
+                        string cellRef = GetExcelColName(c) + rowNum;
+                        string raw = r[c] == DBNull.Value ? string.Empty : Convert.ToString(r[c]);
+                        string val = SecurityElement.Escape(raw ?? string.Empty);
+                        sb.Append($"<c r=\"{cellRef}\" t=\"inlineStr\"><is><t>{val}</t></is></c>");
+                    }
+                    sb.Append("</row>");
+                }
+
+                sb.Append("</sheetData></worksheet>");
+                WriteZipEntry(zip, "xl/worksheets/sheet1.xml", sb.ToString());
+            }
+        }
+
+        private static void WriteZipEntry(System.IO.Compression.ZipArchive zip, string entryName, string content)
+        {
+            var entry = zip.CreateEntry(entryName, System.IO.Compression.CompressionLevel.Fastest);
+            using (var sw = new StreamWriter(entry.Open(), new UTF8Encoding(false)))
+            {
+                sw.Write(content);
+            }
+        }
+
+        private static string GetExcelColName(int zeroBasedIndex)
+        {
+            string name = string.Empty;
+            int n = zeroBasedIndex + 1;
+            while (n > 0)
+            {
+                int rem = (n - 1) % 26;
+                name = (char)('A' + rem) + name;
+                n = (n - 1) / 26;
+            }
+            return name;
+        }
+
+        private static DataTable ReadXlsx(string filePath, string sheetName)
+        {
+            var dt = new DataTable();
+            using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var zip = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Read))
+            {
+                // Load shared strings if present (Excel creates sharedStrings.xml when user saves the file in Excel)
+                var sharedStrings = new List<string>();
+                var ssEntry = zip.GetEntry("xl/sharedStrings.xml");
+                if (ssEntry != null)
+                {
+                    var ssDoc = new System.Xml.XmlDocument();
+                    using (var s = ssEntry.Open()) ssDoc.Load(s);
+                    var nsmgr = new System.Xml.XmlNamespaceManager(ssDoc.NameTable);
+                    nsmgr.AddNamespace("x", "http://schemas.openxmlformats.org/spreadsheetml/2006/main");
+                    var sis = ssDoc.SelectNodes("//x:si", nsmgr);
+                    if (sis != null)
+                    {
+                        foreach (System.Xml.XmlNode si in sis)
+                            sharedStrings.Add(si.InnerText);
+                    }
+                }
+
+                // Resolve target sheet entry (default sheet1.xml)
+                string targetSheetPath = "xl/worksheets/sheet1.xml";
+                var wbEntry = zip.GetEntry("xl/workbook.xml");
+                var relEntry = zip.GetEntry("xl/_rels/workbook.xml.rels");
+                if (wbEntry != null && relEntry != null && !string.IsNullOrWhiteSpace(sheetName))
+                {
+                    var wbDoc = new System.Xml.XmlDocument();
+                    using (var s = wbEntry.Open()) wbDoc.Load(s);
+                    var relDoc = new System.Xml.XmlDocument();
+                    using (var s = relEntry.Open()) relDoc.Load(s);
+
+                    var wbNs = new System.Xml.XmlNamespaceManager(wbDoc.NameTable);
+                    wbNs.AddNamespace("x", "http://schemas.openxmlformats.org/spreadsheetml/2006/main");
+                    wbNs.AddNamespace("r", "http://schemas.openxmlformats.org/officeDocument/2006/relationships");
+                    var sheetNode = wbDoc.SelectSingleNode($"//x:sheet[@name='{sheetName.Replace("'", "")}']", wbNs);
+                    string rId = sheetNode?.Attributes?["r:id"]?.Value;
+                    if (!string.IsNullOrEmpty(rId))
+                    {
+                        var relNs = new System.Xml.XmlNamespaceManager(relDoc.NameTable);
+                        relNs.AddNamespace("rel", "http://schemas.openxmlformats.org/package/2006/relationships");
+                        var relNode = relDoc.SelectSingleNode($"//rel:Relationship[@Id='{rId}']", relNs);
+                        string target = relNode?.Attributes?["Target"]?.Value;
+                        if (!string.IsNullOrEmpty(target))
+                            targetSheetPath = target.StartsWith("xl/", StringComparison.OrdinalIgnoreCase) ? target : "xl/" + target.TrimStart('/');
+                    }
+                }
+
+                var sheetEntry = zip.GetEntry(targetSheetPath) ?? zip.Entries.FirstOrDefault(e => e.FullName.StartsWith("xl/worksheets/sheet", StringComparison.OrdinalIgnoreCase));
+                if (sheetEntry == null) return dt;
+
+                var doc = new System.Xml.XmlDocument();
+                using (var s = sheetEntry.Open()) doc.Load(s);
+                var ns = new System.Xml.XmlNamespaceManager(doc.NameTable);
+                ns.AddNamespace("x", "http://schemas.openxmlformats.org/spreadsheetml/2006/main");
+
+                var rows = doc.SelectNodes("//x:sheetData/x:row", ns);
+                if (rows == null || rows.Count == 0) return dt;
+
+                var parsedRows = new List<Dictionary<int, string>>();
+                int maxCol = 0;
+
+                foreach (System.Xml.XmlNode row in rows)
+                {
+                    var dict = new Dictionary<int, string>();
+                    var cells = row.SelectNodes("x:c", ns);
+                    if (cells == null) continue;
+                    int fallbackIdx = 0;
+                    foreach (System.Xml.XmlNode cell in cells)
+                    {
+                        string rRef = cell.Attributes?["r"]?.Value;
+                        int colIdx = !string.IsNullOrEmpty(rRef) ? ParseColIndexFromRef(rRef) : fallbackIdx;
+                        fallbackIdx = colIdx + 1;
+                        if (colIdx > maxCol) maxCol = colIdx;
+
+                        string tAttr = cell.Attributes?["t"]?.Value ?? string.Empty;
+                        string val = string.Empty;
+                        if (tAttr == "s")
+                        {
+                            string idxStr = cell.SelectSingleNode("x:v", ns)?.InnerText;
+                            if (int.TryParse(idxStr, out int ssIdx) && ssIdx >= 0 && ssIdx < sharedStrings.Count)
+                                val = sharedStrings[ssIdx];
+                        }
+                        else if (tAttr == "inlineStr")
+                        {
+                            val = cell.SelectSingleNode("x:is/x:t", ns)?.InnerText ?? cell.InnerText;
+                        }
+                        else
+                        {
+                            val = cell.SelectSingleNode("x:v", ns)?.InnerText ?? string.Empty;
+                        }
+                        dict[colIdx] = val;
+                    }
+                    parsedRows.Add(dict);
+                }
+
+                if (parsedRows.Count == 0) return dt;
+
+                var headerRow = parsedRows[0];
+                for (int c = 0; c <= maxCol; c++)
+                {
+                    string h = headerRow.TryGetValue(c, out string hv) ? hv?.Trim() : null;
+                    dt.Columns.Add(string.IsNullOrWhiteSpace(h) ? $"Col{c + 1}" : h, typeof(string));
+                }
+
+                for (int r = 1; r < parsedRows.Count; r++)
+                {
+                    var rowDict = parsedRows[r];
+                    if (rowDict.Values.All(string.IsNullOrWhiteSpace)) continue;
+                    DataRow dr = dt.NewRow();
+                    for (int c = 0; c <= maxCol; c++)
+                        dr[c] = rowDict.TryGetValue(c, out string v) ? v : string.Empty;
+                    dt.Rows.Add(dr);
+                }
+            }
+            return dt;
+        }
+
+        private static int ParseColIndexFromRef(string cellRef)
+        {
+            int col = 0;
+            foreach (char ch in cellRef)
+            {
+                if (char.IsLetter(ch))
+                    col = col * 26 + (char.ToUpperInvariant(ch) - 'A' + 1);
+                else
+                    break;
+            }
+            return Math.Max(0, col - 1);
+        }
+
+        private static void WriteExcelXml(DataTable dt, string path, string sheetName)
+        {
+            string safeSheet = SecurityElement.Escape(string.IsNullOrWhiteSpace(sheetName) ? "Sheet1" : sheetName);
+            var sb = new StringBuilder();
+            sb.AppendLine("<?xml version=\"1.0\"?>");
+            sb.AppendLine("<?mso-application progid=\"Excel.Sheet\"?>");
+            sb.AppendLine("<Workbook xmlns=\"urn:schemas-microsoft-com:office:spreadsheet\" xmlns:ss=\"urn:schemas-microsoft-com:office:spreadsheet\">");
+            sb.AppendLine($"  <Worksheet ss:Name=\"{safeSheet}\">");
+            sb.AppendLine("    <Table>");
+            sb.AppendLine("      <Row>");
+            foreach (DataColumn c in dt.Columns)
+                sb.AppendLine($"        <Cell><Data ss:Type=\"String\">{SecurityElement.Escape(c.ColumnName)}</Data></Cell>");
+            sb.AppendLine("      </Row>");
+            foreach (DataRow r in dt.Rows)
+            {
+                sb.AppendLine("      <Row>");
+                foreach (DataColumn c in dt.Columns)
+                    sb.AppendLine($"        <Cell><Data ss:Type=\"String\">{SecurityElement.Escape(Convert.ToString(r[c]))}</Data></Cell>");
+                sb.AppendLine("      </Row>");
+            }
+            sb.AppendLine("    </Table>");
+            sb.AppendLine("  </Worksheet>");
+            sb.AppendLine("</Workbook>");
+            File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+        }
+
+        private static string GetColVal(DataRow dr, params string[] names)
+        {
+            foreach (string n in names)
+            {
+                foreach (DataColumn dc in dr.Table.Columns)
+                {
+                    if (string.Equals(dc.ColumnName.Trim(), n, StringComparison.OrdinalIgnoreCase))
+                        return dr[dc] == DBNull.Value ? string.Empty : Convert.ToString(dr[dc]).Trim();
                 }
             }
             return string.Empty;
         }
 
-        private double ParseDoubleValue(string val, double defaultVal)
+        private static double ParseDbl(string val, double def) =>
+            double.TryParse(val, out double res) ? res : def;
+
+        private static UltraLabel CreateLabel(string text, int x, int y)
         {
-            if (string.IsNullOrWhiteSpace(val)) return defaultVal;
-            double result;
-            return double.TryParse(val.Replace("$", "").Replace(",", "").Trim(), out result) ? result : defaultVal;
+            var lbl = new UltraLabel { Text = text, Location = new Point(x, y), AutoSize = true };
+            lbl.Appearance.BackColor = Color.Transparent;
+            lbl.Appearance.ForeColor = ControlTextColor;
+            return lbl;
         }
 
-        private int ParseIntValue(string val, int defaultVal)
+        private static UltraComboEditor CreateCombo(int x, int y, int w)
         {
-            if (string.IsNullOrWhiteSpace(val)) return defaultVal;
-            int result;
-            return int.TryParse(val.Replace(",", "").Trim(), out result) ? result : defaultVal;
+            var cmb = new UltraComboEditor
+            {
+                Location = new Point(x, y),
+                Size = new Size(w, 23),
+                DropDownStyle = DropDownStyle.DropDownList,
+                UseAppStyling = false,
+                UseOsThemes = DefaultableBoolean.False,
+                DisplayStyle = EmbeddableElementDisplayStyle.Office2013,
+                BorderStyle = UIElementBorderStyle.Solid,
+                ButtonStyle = UIElementButtonStyle.Office2003ToolbarButton
+            };
+            cmb.Appearance.BackColor = Color.White;
+            cmb.Appearance.ForeColor = ControlTextColor;
+            cmb.Appearance.BorderColor = BorderBlue;
+            return cmb;
         }
 
-        // Background workers for non-blocking UI
-        private void bgWorkerValidate_DoWork(object sender, DoWorkEventArgs e)
+        private static UltraTextEditor CreateTextBox(int x, int y, int w)
         {
-            object[] args = (object[])e.Argument;
-            string duplicateBehavior = (string)args[0];
-            bool autoCreate = (bool)args[1];
-            bool autoGenerateBarcodes = (bool)args[2];
-
-            // Set up caches in memory
-            _importRepo.LoadDBCaches();
-
-            long generatedBarcodeSeed = 200000000001;
-            HashSet<string> sessionAddedBarcodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            // Validate each row in memory
-            foreach (var row in _validationRows)
+            var txt = new UltraTextEditor
             {
-                // Barcode validation
-                if (string.IsNullOrWhiteSpace(row.Barcode))
-                {
-                    if (autoGenerateBarcodes)
-                    {
-                        string genBarcode = generatedBarcodeSeed.ToString();
-                        while (_importRepo.ExistingBarcodes.Contains(genBarcode) || sessionAddedBarcodes.Contains(genBarcode))
-                        {
-                            generatedBarcodeSeed++;
-                            genBarcode = generatedBarcodeSeed.ToString();
-                        }
-                        row.Barcode = genBarcode;
-                        sessionAddedBarcodes.Add(genBarcode);
-                        row.HasWarning = true;
-                        row.StatusMessage += $"[Barcode will be auto-generated: {genBarcode}] ";
-                    }
-                    else
-                    {
-                        row.HasError = true;
-                        row.StatusMessage += "Barcode is missing. ";
-                    }
-                }
-                else
-                {
-                    // Check duplicate barcode
-                    bool isDuplicate = _importRepo.ExistingBarcodes.Contains(row.Barcode) || sessionAddedBarcodes.Contains(row.Barcode);
-                    if (isDuplicate)
-                    {
-                        if (duplicateBehavior == "Skip")
-                        {
-                            row.HasWarning = true;
-                            row.StatusMessage += "Duplicate barcode: row will be skipped. ";
-                        }
-                        else
-                        {
-                            row.HasWarning = true;
-                            row.StatusMessage += "Duplicate barcode: will merge & update prices. ";
-                        }
-                    }
-                    sessionAddedBarcodes.Add(row.Barcode);
-                }
-
-                if (string.IsNullOrWhiteSpace(row.Description))
-                {
-                    row.HasError = true;
-                    row.StatusMessage += "Item Name / Description is missing. ";
-                }
-
-                if (row.Cost < 0)
-                {
-                    row.HasError = true;
-                    row.StatusMessage += "Cost Price cannot be negative. ";
-                }
-                if (row.RetailPrice < 0)
-                {
-                    row.HasError = true;
-                    row.StatusMessage += "Retail Price cannot be negative. ";
-                }
-
-                // Master validation
-                if (!autoCreate)
-                {
-                    if (!string.IsNullOrWhiteSpace(row.Category) && !_importRepo.CategoryCache.ContainsKey(row.Category.Trim()))
-                    {
-                        row.HasError = true;
-                        row.StatusMessage += $"Category '{row.Category}' does not exist. ";
-                    }
-                    if (!string.IsNullOrWhiteSpace(row.Brand) && !_importRepo.BrandCache.ContainsKey(row.Brand.Trim()))
-                    {
-                        row.HasError = true;
-                        row.StatusMessage += $"Brand '{row.Brand}' does not exist. ";
-                    }
-                    if (!string.IsNullOrWhiteSpace(row.Unit) && !_importRepo.UnitCache.ContainsKey(row.Unit.Trim()))
-                    {
-                        row.HasError = true;
-                        row.StatusMessage += $"Unit '{row.Unit}' does not exist. ";
-                    }
-                }
-                else
-                {
-                    if (!string.IsNullOrWhiteSpace(row.Category) && !_importRepo.CategoryCache.ContainsKey(row.Category.Trim()))
-                    {
-                        row.HasWarning = true;
-                        row.StatusMessage += $"[Will create Category: {row.Category}] ";
-                    }
-                    if (!string.IsNullOrWhiteSpace(row.Brand) && !_importRepo.BrandCache.ContainsKey(row.Brand.Trim()))
-                    {
-                        row.HasWarning = true;
-                        row.StatusMessage += $"[Will create Brand: {row.Brand}] ";
-                    }
-                    if (!string.IsNullOrWhiteSpace(row.Unit) && !_importRepo.UnitCache.ContainsKey(row.Unit.Trim()))
-                    {
-                        row.HasWarning = true;
-                        row.StatusMessage += $"[Will create Unit: {row.Unit}] ";
-                    }
-                }
-
-                if (!row.HasError && !row.HasWarning)
-                {
-                    row.StatusMessage = "Valid";
-                }
-            }
+                Location = new Point(x, y),
+                Size = new Size(w, 23),
+                UseAppStyling = false,
+                UseOsThemes = DefaultableBoolean.False,
+                DisplayStyle = EmbeddableElementDisplayStyle.Office2013,
+                BorderStyle = UIElementBorderStyle.Solid
+            };
+            txt.Appearance.BackColor = Color.White;
+            txt.Appearance.ForeColor = ControlTextColor;
+            txt.Appearance.BorderColor = BorderBlue;
+            return txt;
         }
 
-        private void bgWorkerValidate_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
+        private static UltraButton CreateActionButton(string text, int x, int y, int w, int h)
         {
-            if (cmbFilterStatus != null)
+            var btn = new UltraButton
             {
-                cmbFilterStatus.SelectedIndex = 0; // Reset to "Show All"
-                cmbFilterStatus.Visible = true;
-                lblFilterStatus.Visible = true;
-            }
-
-            ApplyGridFilter();
-
-            int total = _validationRows.Count;
-            int errors = _validationRows.Count(r => r.HasError);
-            int warnings = _validationRows.Count(r => r.HasWarning && !r.HasError);
-            int valid = total - errors - warnings;
-
-            lblStats.Text = $"Total Rows: {total}  |  Valid: {valid}  |  Warnings: {warnings}  |  Errors: {errors}";
-            lblProgress.Text = "Validation completed.";
-
-            if (errors > 0)
-            {
-                MessageBox.Show($"Validation completed with {errors} errors. Rows highlighted in red have errors that prevent import.", 
-                                "Validation Summary", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-
-            btnPreview.Enabled = true;
-            btnBrowse.Enabled = true;
-            btnLoad.Enabled = true;
-
-            // Enable import if we have at least one row without error
-            btnImport.Enabled = (total - errors) > 0;
+                Text = text,
+                Location = new Point(x, y),
+                Size = new Size(w, h),
+                UseAppStyling = false,
+                UseOsThemes = DefaultableBoolean.False,
+                ButtonStyle = UIElementButtonStyle.Flat,
+                UseFlatMode = DefaultableBoolean.False
+            };
+            btn.Appearance.BackColor = ButtonBlueTop;
+            btn.Appearance.BackColor2 = ButtonBlueBottom;
+            btn.Appearance.BackGradientStyle = GradientStyle.Vertical;
+            btn.Appearance.ForeColor = ButtonTextBlue;
+            btn.Appearance.BorderColor = ButtonLightOutline;
+            btn.Appearance.TextHAlign = HAlign.Center;
+            btn.Appearance.TextVAlign = VAlign.Middle;
+            btn.HotTrackAppearance.BackColor = Color.FromArgb(241, 247, 254);
+            btn.HotTrackAppearance.BackColor2 = Color.FromArgb(166, 195, 231);
+            btn.HotTrackAppearance.BorderColor = Color.FromArgb(60, 120, 200);
+            return btn;
         }
 
-        // UltraGrid InitializeLayout — configure grid appearance
-        private void ultraGridPreview_InitializeLayout(object sender, InitializeLayoutEventArgs e)
+        private static void StyleGrid(UltraGrid grid)
         {
-            UltraGridLayout layout = e.Layout;
-            layout.Override.AllowUpdate = DefaultableBoolean.True;
-            layout.Override.RowSelectors = DefaultableBoolean.True;
-            layout.Override.RowSelectorHeaderStyle = RowSelectorHeaderStyle.None;
-            layout.Override.CellPadding = 4;
-            layout.Override.HeaderStyle = HeaderStyle.Standard;
+            grid.UseAppStyling = false;
+            grid.UseOsThemes = DefaultableBoolean.False;
+            grid.DisplayLayout.Appearance.BackColor = Color.White;
+            grid.DisplayLayout.AutoFitStyle = AutoFitStyle.None;
+            grid.DisplayLayout.Scrollbars = Scrollbars.Both;
+            grid.DisplayLayout.BorderStyle = UIElementBorderStyle.Solid;
+            grid.DisplayLayout.CaptionVisible = DefaultableBoolean.False;
+            grid.DisplayLayout.GroupByBox.Hidden = true;
 
-            // Flat headers with Navy blue background
-            layout.Override.HeaderAppearance.BackColor = Color.FromArgb(31, 58, 86);
-            layout.Override.HeaderAppearance.ForeColor = Color.White;
-            layout.Override.HeaderAppearance.FontData.Bold = DefaultableBoolean.True;
-            layout.Override.HeaderAppearance.FontData.Name = "Segoe UI Semibold";
-            layout.Override.HeaderAppearance.FontData.SizeInPoints = 9.5F;
-
-            // Row appearance
-            layout.Override.RowAppearance.FontData.Name = "Segoe UI";
-            layout.Override.RowAppearance.FontData.SizeInPoints = 9F;
-
-            // Alternating row colors (slate blue white)
-            layout.Override.RowAlternateAppearance.BackColor = Color.FromArgb(248, 250, 252);
-
-            // Selection colors
-            layout.Override.SelectedRowAppearance.BackColor = Color.FromArgb(37, 99, 235); // Royal Blue
-            layout.Override.SelectedRowAppearance.ForeColor = Color.White;
-
-            // Cell border style - Solid light grey borders
-            layout.Override.CellAppearance.BorderColor = Color.FromArgb(226, 232, 240); // Slate 200
-            layout.Override.BorderStyleCell = UIElementBorderStyle.Solid;
-            layout.Override.BorderStyleRow = UIElementBorderStyle.Solid;
-
-            // Auto-size columns
-            layout.Override.DefaultColWidth = 100;
-            foreach (UltraGridColumn col in layout.Bands[0].Columns)
-            {
-                if (col.Key == "RowIndex" || col.Key == "HasError" || col.Key == "HasWarning" || col.Key == "StatusMessage")
-                {
-                    col.CellActivation = Activation.NoEdit;
-                    col.CellAppearance.BackColor = Color.FromArgb(241, 245, 249);
-                }
-                else
-                {
-                    col.CellActivation = Activation.AllowEdit;
-                }
-            }
-
-            if (layout.Bands[0].Columns.Exists("StatusMessage"))
-                layout.Bands[0].Columns["StatusMessage"].Width = 300;
-            if (layout.Bands[0].Columns.Exists("Description"))
-                layout.Bands[0].Columns["Description"].Width = 200;
+            var ov = grid.DisplayLayout.Override;
+            ov.HeaderStyle = HeaderStyle.Standard;
+            ov.AllowAddNew = AllowAddNew.No;
+            ov.AllowDelete = DefaultableBoolean.False;
+            ov.AllowUpdate = DefaultableBoolean.False;
+            ov.AllowColSizing = AllowColSizing.Free;
+            ov.RowSelectors = DefaultableBoolean.True;
+            ov.RowSelectorWidth = 42;
+            ov.RowSelectorNumberStyle = RowSelectorNumberStyle.VisibleIndex;
+            ov.RowSelectorAppearance.TextHAlign = HAlign.Center;
+            ov.RowSelectorAppearance.ForeColor = ControlTextColor;
+            ov.MinRowHeight = 22;
+            ov.DefaultRowHeight = 22;
+            ov.RowAppearance.BackColor = Color.White;
+            ov.RowAppearance.ForeColor = ControlTextColor;
+            ov.RowAppearance.BorderColor = GridRowLine;
+            ov.RowAlternateAppearance.BackColor = GridAltRow;
+            ov.ActiveRowAppearance.BackColor = GridSelectedBlue;
+            ov.ActiveRowAppearance.ForeColor = ControlTextColor;
+            ov.SelectedRowAppearance.BackColor = GridSelectedBlue;
+            ov.SelectedRowAppearance.ForeColor = ControlTextColor;
+            ov.HeaderAppearance.BackColor = GridHeaderBlue;
+            ov.HeaderAppearance.BackColor2 = GridHeaderBlueDark;
+            ov.HeaderAppearance.BackGradientStyle = GradientStyle.Vertical;
+            ov.HeaderAppearance.ForeColor = Color.White;
+            ov.HeaderAppearance.BorderColor = BorderBlue;
+            ov.HeaderAppearance.ThemedElementAlpha = Alpha.Transparent;
+            ov.CellAppearance.BorderColor = GridRowLine;
+            ov.CellAppearance.ForeColor = ControlTextColor;
         }
 
-        // UltraGrid InitializeRow — color rows based on validation status
-        private void ultraGridPreview_InitializeRow(object sender, InitializeRowEventArgs e)
-        {
-            var rowData = e.Row.ListObject as ExcelImportRepository.ImportRow;
-            if (rowData != null)
-            {
-                if (rowData.HasError)
-                {
-                    e.Row.Appearance.BackColor = Color.MistyRose;
-                }
-                else if (rowData.HasWarning)
-                {
-                    e.Row.Appearance.BackColor = Color.LightYellow;
-                }
-                else
-                {
-                    e.Row.Appearance.BackColor = Color.LightGreen;
-                }
-            }
-        }
-
-        private void btnImport_Click(object sender, EventArgs e)
-        {
-            string duplicateBehavior = cmbDuplicateBehavior.SelectedItem?.ToString() ?? "Skip";
-            bool autoCreate = chkAutoCreate.Checked;
-            bool autoGenerateBarcodes = chkAutoGenerateBarcodes.Checked;
-
-            int totalRows = _validationRows.Count;
-            int errors = _validationRows.Count(r => r.HasError);
-
-            var confirmResult = MessageBox.Show(
-                $"Are you sure you want to import {totalRows - errors} valid products?\n\n" +
-                $"Please make sure you have backed up the database before continuing.",
-                "Confirm Import",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question
-            );
-
-            if (confirmResult != DialogResult.Yes) return;
-
-            btnImport.Enabled = false;
-            btnPreview.Enabled = false;
-            btnBrowse.Enabled = false;
-            btnLoad.Enabled = false;
-
-            lblProgress.Text = "Starting import...";
-            progressBarImport.Value = 0;
-
-            bgWorkerImport.RunWorkerAsync(new object[] { duplicateBehavior, autoCreate, autoGenerateBarcodes });
-        }
-
-        private void bgWorkerImport_DoWork(object sender, DoWorkEventArgs e)
-        {
-            object[] args = (object[])e.Argument;
-            string duplicateBehavior = (string)args[0];
-            bool autoCreate = (bool)args[1];
-            bool autoGenerateBarcodes = (bool)args[2];
-
-            // Run import process
-            var summary = _importRepo.ImportProducts(
-                _validationRows,
-                duplicateBehavior,
-                autoCreate,
-                autoGenerateBarcodes,
-                (processed, total) =>
-                {
-                    bgWorkerImport.ReportProgress(processed * 100 / total, new object[] { processed, total });
-                }
-            );
-
-            e.Result = summary;
-        }
-
-        private void bgWorkerImport_ProgressChanged(object sender, ProgressChangedEventArgs e)
-        {
-            progressBarImport.Value = e.ProgressPercentage;
-            object[] stats = (object[])e.UserState;
-            lblProgress.Text = $"Importing products: {stats[0]} of {stats[1]}...";
-        }
-
-        private void bgWorkerImport_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
-        {
-            btnPreview.Enabled = true;
-            btnBrowse.Enabled = true;
-            btnLoad.Enabled = true;
-            progressBarImport.Value = 100;
-
-            var summary = e.Result as ExcelImportRepository.ImportSummary;
-            if (summary != null)
-            {
-                lblStats.Text = $"Import Complete! Imported: {summary.SucceededCount} rows  |  Failed: {summary.FailedCount} rows.";
-                lblProgress.Text = "Import finished.";
-
-                _failedRows = summary.Rows.Where(r => r.HasError || r.StatusMessage.StartsWith("Import rolled back") || r.StatusMessage.StartsWith("Skipped")).ToList();
-
-                if (_failedRows.Count > 0)
-                {
-                    btnDownloadErrorLog.Visible = true;
-                    MessageBox.Show(
-                        $"Import completed with errors.\n\n" +
-                        $"Successfully Imported: {summary.NewItemsCreated} new items\n" +
-                        $"Successfully Updated: {summary.ItemsUpdated} existing items\n" +
-                        $"Failed/Skipped: {summary.FailedCount} items.\n\n" +
-                        $"You can click the 'Download Failure Log' button to export a file with the error details.",
-                        "Import Complete", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-                else
-                {
-                    MessageBox.Show(
-                        $"Bulk Import completed successfully!\n\n" +
-                        $"Created: {summary.NewItemsCreated} new items\n" +
-                        $"Updated: {summary.ItemsUpdated} existing items.",
-                        "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    ResetMappingPanel();
-                    txtFilePath.Text = "";
-                }
-            }
-            else
-            {
-                MessageBox.Show("An unexpected error occurred during import.", "Import Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                btnImport.Enabled = true;
-            }
-        }
-
-        private void btnDownloadErrorLog_Click(object sender, EventArgs e)
-        {
-            if (_failedRows.Count == 0) return;
-
-            using (SaveFileDialog sfd = new SaveFileDialog())
-            {
-                sfd.Filter = "CSV files (*.csv)|*.csv";
-                sfd.FileName = "ItemImport_FailureLog.csv";
-                sfd.Title = "Save Failure Log";
-
-                if (sfd.ShowDialog() == DialogResult.OK)
-                {
-                    try
-                    {
-                        DataTable dt = new DataTable();
-                        dt.Columns.Add("RowNumber", typeof(int));
-                        dt.Columns.Add("Barcode", typeof(string));
-                        dt.Columns.Add("Description", typeof(string));
-                        dt.Columns.Add("Category", typeof(string));
-                        dt.Columns.Add("Brand", typeof(string));
-                        dt.Columns.Add("Unit", typeof(string));
-                        dt.Columns.Add("Cost", typeof(double));
-                        dt.Columns.Add("RetailPrice", typeof(double));
-                        dt.Columns.Add("FailureReason", typeof(string));
-
-                        foreach (var row in _failedRows)
-                        {
-                            dt.Rows.Add(row.RowIndex, row.Barcode, row.Description, row.Category, row.Brand, row.Unit, row.Cost, row.RetailPrice, row.StatusMessage);
-                        }
-
-                        ExcelImportRepository.CSVHelper.WriteCSV(dt, sfd.FileName);
-                        MessageBox.Show("Failure Log exported successfully.", "Export Log Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    }
-                    catch (Exception ex)
-                    {
-                        MessageBox.Show($"Error exporting failure log: {ex.Message}", "Export Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    }
-                }
-            }
-        }
-
-        private void btnDownloadTemplate_Click(object sender, EventArgs e)
-        {
-            using (SaveFileDialog sfd = new SaveFileDialog())
-            {
-                sfd.Filter = "CSV files (*.csv)|*.csv";
-                sfd.FileName = "Nexoris_Item_Import_Template.csv";
-                sfd.Title = "Save Import Template";
-
-                if (sfd.ShowDialog() == DialogResult.OK)
-                {
-                    try
-                    {
-                        DataTable dt = new DataTable();
-                        dt.Columns.Add("Barcode", typeof(string));
-                        dt.Columns.Add("Description", typeof(string));
-                        dt.Columns.Add("ItemType", typeof(string));
-                        dt.Columns.Add("Category", typeof(string));
-                        dt.Columns.Add("Brand", typeof(string));
-                        dt.Columns.Add("Group", typeof(string));
-                        dt.Columns.Add("Unit", typeof(string));
-                        dt.Columns.Add("Packing", typeof(double));
-                        dt.Columns.Add("IsBaseUnit", typeof(string));
-                        dt.Columns.Add("Cost", typeof(double));
-                        dt.Columns.Add("RetailPrice", typeof(double));
-                        dt.Columns.Add("WholeSalePrice", typeof(double));
-                        dt.Columns.Add("MRP", typeof(double));
-                        dt.Columns.Add("CardPrice", typeof(double));
-                        dt.Columns.Add("CreditPrice", typeof(double));
-                        dt.Columns.Add("StaffPrice", typeof(double));
-                        dt.Columns.Add("MinPrice", typeof(double));
-                        dt.Columns.Add("OpeningStock", typeof(double));
-                        dt.Columns.Add("ReorderLevel", typeof(double));
-                        dt.Columns.Add("TaxType", typeof(string));
-                        dt.Columns.Add("TaxPer", typeof(double));
-                        dt.Columns.Add("HSNCode", typeof(string));
-                        dt.Columns.Add("AlternativeBarcodes", typeof(string));
-                        dt.Columns.Add("OrderCycleDays", typeof(int));
-                        dt.Columns.Add("BoxQty", typeof(double));
-                        dt.Columns.Add("Perishable", typeof(string));
-
-                        // Add dummy row as example
-                        dt.Rows.Add("8801019203912", "Coca Cola 500ml", "STOCK ITEM", "Beverages", "Coke", "FMCG", "PCS", 1.0, "Y", 45.0, 50.0, 50.0, 50.0, 50.0, 50.0, 50.0, 50.0, 100.0, 10.0, "EXCL", 5.0, "2202", "8801019203912A,8801019203912B", 7, 24.0, "N");
-                        dt.Rows.Add("8801019203929", "Coca Cola 500ml", "STOCK ITEM", "Beverages", "Coke", "FMCG", "BOX", 24.0, "N", 1000.0, 1100.0, 1100.0, 1100.0, 1100.0, 1100.0, 1100.0, 1100.0, 5.0, 1.0, "EXCL", 5.0, "2202", "", 7, 24.0, "N");
-
-                        ExcelImportRepository.CSVHelper.WriteCSV(dt, sfd.FileName);
-                        MessageBox.Show("Template spreadsheet saved successfully.", "Save Template Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    }
-                    catch (Exception ex)
-                    {
-                        MessageBox.Show($"Error saving template: {ex.Message}", "Save Template Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    }
-                }
-            }
-        }
-
-        // Export logic
-        private void btnExport_Click(object sender, EventArgs e)
-        {
-            using (SaveFileDialog sfd = new SaveFileDialog())
-            {
-                sfd.Filter = "CSV files (*.csv)|*.csv";
-                sfd.FileName = "Exported_Products.csv";
-                sfd.Title = "Export Products";
-
-                if (sfd.ShowDialog() == DialogResult.OK)
-                {
-                    btnExport.Enabled = false;
-                    btnLoadPreview.Enabled = false;
-                    progressBarExport.Value = 0;
-                    lblProgressExport.Text = "Exporting items...";
-
-                    // Get filter parameters
-                    int categoryId = 0;
-                    var catSelectedItem = cmbExportCategory.SelectedItem;
-                    if (catSelectedItem != null)
-                    {
-                        object catVal = (catSelectedItem is Infragistics.Win.ValueListItem catVli) ? catVli.DataValue : catSelectedItem;
-                        if (catVal is ComboBoxItem catItem) categoryId = catItem.Value;
-                    }
-
-                    int brandId = 0;
-                    var brandSelectedItem = cmbExportBrand.SelectedItem;
-                    if (brandSelectedItem != null)
-                    {
-                        object brandVal = (brandSelectedItem is Infragistics.Win.ValueListItem brandVli) ? brandVli.DataValue : brandSelectedItem;
-                        if (brandVal is ComboBoxItem brandItem) brandId = brandItem.Value;
-                    }
-
-                    int groupId = 0;
-                    var groupSelectedItem = cmbExportGroup.SelectedItem;
-                    if (groupSelectedItem != null)
-                    {
-                        object groupVal = (groupSelectedItem is Infragistics.Win.ValueListItem groupVli) ? groupVli.DataValue : groupSelectedItem;
-                        if (groupVal is ComboBoxItem groupItem) groupId = groupItem.Value;
-                    }
-
-                    string filePath = sfd.FileName;
-                    string searchPattern = txtExportSearch.Text;
-
-                    bgWorkerExport.RunWorkerAsync(new object[] { categoryId, brandId, groupId, filePath, searchPattern });
-                }
-            }
-        }
-
-        private void bgWorkerExport_DoWork(object sender, DoWorkEventArgs e)
-        {
-            object[] args = (object[])e.Argument;
-            int categoryId = (int)args[0];
-            int brandId = (int)args[1];
-            int groupId = (int)args[2];
-            string filePath = (string)args[3];
-            string searchPattern = (string)args[4];
-
-            DataTable dt = _importRepo.GetProductsForExport(categoryId, brandId, groupId, searchPattern);
-            ExcelImportRepository.CSVHelper.WriteCSV(dt, filePath);
-            
-            e.Result = dt.Rows.Count;
-        }
-
-        private void bgWorkerExport_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
-        {
-            btnExport.Enabled = true;
-            btnLoadPreview.Enabled = true;
-            progressBarExport.Value = 100;
-
-            if (e.Error != null)
-            {
-                lblProgressExport.Text = "Export failed.";
-                MessageBox.Show($"Error exporting products: {e.Error.Message}", "Export Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            else
-            {
-                int count = Convert.ToInt32(e.Result);
-                lblProgressExport.Text = $"Exported {count} items successfully.";
-                MessageBox.Show($"Successfully exported {count} records!", "Export Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-        }
-
-        private void btnLoadPreview_Click(object sender, EventArgs e)
-        {
-            btnLoadPreview.Enabled = false;
-            btnExport.Enabled = false;
-            progressBarExport.Value = 0;
-            lblProgressExport.Text = "Loading preview...";
-
-            // Get filter parameters
-            int categoryId = 0;
-            var catSelectedItem = cmbExportCategory.SelectedItem;
-            if (catSelectedItem != null)
-            {
-                object catVal = (catSelectedItem is Infragistics.Win.ValueListItem catVli) ? catVli.DataValue : catSelectedItem;
-                if (catVal is ComboBoxItem catItem) categoryId = catItem.Value;
-            }
-
-            int brandId = 0;
-            var brandSelectedItem = cmbExportBrand.SelectedItem;
-            if (brandSelectedItem != null)
-            {
-                object brandVal = (brandSelectedItem is Infragistics.Win.ValueListItem brandVli) ? brandVli.DataValue : brandSelectedItem;
-                if (brandVal is ComboBoxItem brandItem) brandId = brandItem.Value;
-            }
-
-            int groupId = 0;
-            var groupSelectedItem = cmbExportGroup.SelectedItem;
-            if (groupSelectedItem != null)
-            {
-                object groupVal = (groupSelectedItem is Infragistics.Win.ValueListItem groupVli) ? groupVli.DataValue : groupSelectedItem;
-                if (groupVal is ComboBoxItem groupItem) groupId = groupItem.Value;
-            }
-
-            string searchPattern = txtExportSearch.Text;
-
-            bgWorkerExportPreview.RunWorkerAsync(new object[] { categoryId, brandId, groupId, searchPattern });
-        }
-
-        private void bgWorkerExportPreview_DoWork(object sender, DoWorkEventArgs e)
-        {
-            object[] args = (object[])e.Argument;
-            int categoryId = (int)args[0];
-            int brandId = (int)args[1];
-            int groupId = (int)args[2];
-            string searchPattern = (string)args[3];
-
-            DataTable dt = _importRepo.GetProductsForExport(categoryId, brandId, groupId, searchPattern);
-            e.Result = dt;
-        }
-
-        private void bgWorkerExportPreview_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
-        {
-            btnLoadPreview.Enabled = true;
-            btnExport.Enabled = true;
-            progressBarExport.Value = 100;
-
-            if (e.Error != null)
-            {
-                lblProgressExport.Text = "Load failed.";
-                MessageBox.Show($"Error loading products: {e.Error.Message}", "Preview Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            else
-            {
-                DataTable dt = e.Result as DataTable;
-                ultraGridExportPreview.DataSource = dt;
-                
-                int count = dt?.Rows.Count ?? 0;
-                lblProgressExport.Text = $"Loaded {count} items for preview.";
-            }
-        }
-
-        private void ultraGridExportPreview_InitializeLayout(object sender, InitializeLayoutEventArgs e)
-        {
-            UltraGridLayout layout = e.Layout;
-            layout.Override.AllowUpdate = DefaultableBoolean.False;
-            layout.Override.RowSelectors = DefaultableBoolean.True;
-            layout.Override.RowSelectorHeaderStyle = RowSelectorHeaderStyle.None;
-            layout.Override.CellPadding = 4;
-            layout.Override.HeaderStyle = HeaderStyle.Standard;
-
-            // Flat headers with Navy blue background
-            layout.Override.HeaderAppearance.BackColor = Color.FromArgb(31, 58, 86);
-            layout.Override.HeaderAppearance.ForeColor = Color.White;
-            layout.Override.HeaderAppearance.FontData.Bold = DefaultableBoolean.True;
-            layout.Override.HeaderAppearance.FontData.Name = "Segoe UI Semibold";
-            layout.Override.HeaderAppearance.FontData.SizeInPoints = 9.5F;
-
-            // Row appearance
-            layout.Override.RowAppearance.FontData.Name = "Segoe UI";
-            layout.Override.RowAppearance.FontData.SizeInPoints = 9F;
-
-            // Alternating row colors
-            layout.Override.RowAlternateAppearance.BackColor = Color.FromArgb(248, 250, 252);
-
-            // Selection colors
-            layout.Override.SelectedRowAppearance.BackColor = Color.FromArgb(37, 99, 235);
-            layout.Override.SelectedRowAppearance.ForeColor = Color.White;
-
-            // Cell border style
-            layout.Override.CellAppearance.BorderColor = Color.FromArgb(226, 232, 240);
-            layout.Override.BorderStyleCell = UIElementBorderStyle.Solid;
-            layout.Override.BorderStyleRow = UIElementBorderStyle.Solid;
-
-            layout.Override.DefaultColWidth = 100;
-            foreach (UltraGridColumn col in layout.Bands[0].Columns)
-            {
-                col.CellActivation = Activation.NoEdit;
-            }
-
-            // Auto resize important columns if they exist
-            if (layout.Bands[0].Columns.Exists("Description"))
-                layout.Bands[0].Columns["Description"].Width = 200;
-            if (layout.Bands[0].Columns.Exists("Barcode"))
-                layout.Bands[0].Columns["Barcode"].Width = 150;
-        }
-
-        // Programmatic grid filter and cell validation event handlers
-        private void CmbFilterStatus_ValueChanged(object sender, EventArgs e)
-        {
-            ApplyGridFilter();
-        }
-
-        private void ApplyGridFilter()
-        {
-            if (cmbFilterStatus == null || !cmbFilterStatus.Visible) return;
-
-            string selected = cmbFilterStatus.Value?.ToString() ?? "Show All";
-
-            ultraGridPreview.DataSource = null;
-
-            if (selected == "Errors Only")
-            {
-                ultraGridPreview.DataSource = _validationRows.Where(r => r.HasError).ToList();
-            }
-            else if (selected == "Warnings Only")
-            {
-                ultraGridPreview.DataSource = _validationRows.Where(r => r.HasWarning && !r.HasError).ToList();
-            }
-            else if (selected == "Valid Rows Only")
-            {
-                ultraGridPreview.DataSource = _validationRows.Where(r => !r.HasError && !r.HasWarning).ToList();
-            }
-            else
-            {
-                ultraGridPreview.DataSource = _validationRows;
-            }
-        }
-
-        private void ultraGridPreview_AfterCellUpdate(object sender, CellEventArgs e)
-        {
-            var rowData = e.Cell.Row.ListObject as ExcelImportRepository.ImportRow;
-            if (rowData != null)
-            {
-                // Re-validate the edited row
-                ValidateSingleRow(rowData);
-
-                // Update the statistics label and button states
-                UpdateStatistics();
-
-                // Refresh row visual appearance (trigger initializeRow again)
-                e.Cell.Row.Refresh();
-            }
-        }
-
-        private void ValidateSingleRow(ExcelImportRepository.ImportRow row)
-        {
-            row.HasError = false;
-            row.HasWarning = false;
-            row.StatusMessage = string.Empty;
-
-            bool autoGenerateBarcodes = chkAutoGenerateBarcodes.Checked;
-            bool autoCreate = chkAutoCreate.Checked;
-
-            // Barcode validation
-            if (string.IsNullOrWhiteSpace(row.Barcode))
-            {
-                if (autoGenerateBarcodes)
-                {
-                    row.HasWarning = true;
-                    row.StatusMessage += "[Barcode will be auto-generated] ";
-                }
-                else
-                {
-                    row.HasError = true;
-                    row.StatusMessage += "Barcode is missing. ";
-                }
-            }
-            else
-            {
-                // Clean barcode first
-                row.Barcode = ExcelImportRepository.CleanImportedBarcode(row.Barcode);
-
-                // Check duplicate barcode
-                bool isDuplicate = _importRepo.ExistingBarcodes.Contains(row.Barcode);
-                if (isDuplicate)
-                {
-                    string duplicateBehavior = cmbDuplicateBehavior.SelectedItem?.ToString() ?? "Skip";
-                    if (duplicateBehavior == "Skip")
-                    {
-                        row.HasWarning = true;
-                        row.StatusMessage += "Duplicate barcode: row will be skipped. ";
-                    }
-                    else
-                    {
-                        row.HasWarning = true;
-                        row.StatusMessage += "Duplicate barcode: will merge & update prices. ";
-                    }
-                }
-            }
-
-            // Description/Name validation
-            if (string.IsNullOrWhiteSpace(row.Description))
-            {
-                row.HasError = true;
-                row.StatusMessage += "Item Name / Description is missing. ";
-            }
-
-            // Price validation
-            if (row.Cost < 0)
-            {
-                row.HasError = true;
-                row.StatusMessage += "Cost Price cannot be negative. ";
-            }
-            if (row.RetailPrice < 0)
-            {
-                row.HasError = true;
-                row.StatusMessage += "Retail Price cannot be negative. ";
-            }
-
-            // Category/Brand/Unit master validation
-            if (!autoCreate)
-            {
-                if (!string.IsNullOrWhiteSpace(row.Category) && !_importRepo.CategoryCache.ContainsKey(row.Category.Trim()))
-                {
-                    row.HasError = true;
-                    row.StatusMessage += $"Category '{row.Category}' does not exist. ";
-                }
-                if (!string.IsNullOrWhiteSpace(row.Brand) && !_importRepo.BrandCache.ContainsKey(row.Brand.Trim()))
-                {
-                    row.HasError = true;
-                    row.StatusMessage += $"Brand '{row.Brand}' does not exist. ";
-                }
-                if (!string.IsNullOrWhiteSpace(row.Unit) && !_importRepo.UnitCache.ContainsKey(row.Unit.Trim()))
-                {
-                    row.HasError = true;
-                    row.StatusMessage += $"Unit '{row.Unit}' does not exist. ";
-                }
-            }
-            else
-            {
-                if (!string.IsNullOrWhiteSpace(row.Category) && !_importRepo.CategoryCache.ContainsKey(row.Category.Trim()))
-                {
-                    row.HasWarning = true;
-                    row.StatusMessage += $"[Will create Category: {row.Category}] ";
-                }
-                if (!string.IsNullOrWhiteSpace(row.Brand) && !_importRepo.BrandCache.ContainsKey(row.Brand.Trim()))
-                {
-                    row.HasWarning = true;
-                    row.StatusMessage += $"[Will create Brand: {row.Brand}] ";
-                }
-                if (!string.IsNullOrWhiteSpace(row.Unit) && !_importRepo.UnitCache.ContainsKey(row.Unit.Trim()))
-                {
-                    row.HasWarning = true;
-                    row.StatusMessage += $"[Will create Unit: {row.Unit}] ";
-                }
-            }
-
-            if (!row.HasError && !row.HasWarning)
-            {
-                row.StatusMessage = "Valid";
-            }
-        }
-
-        private void UpdateStatistics()
-        {
-            int total = _validationRows.Count;
-            int errors = _validationRows.Count(r => r.HasError);
-            int warnings = _validationRows.Count(r => r.HasWarning && !r.HasError);
-            int valid = total - errors - warnings;
-
-            lblStats.Text = $"Total Rows: {total}  |  Valid: {valid}  |  Warnings: {warnings}  |  Errors: {errors}";
-
-            // Enable import if we have at least one row without error
-            btnImport.Enabled = (total - errors) > 0;
-        }
-
-        // Helper structure for Dropdown Items — works with UltraComboEditor.Items.Add(object)
-        private class ComboBoxItem
-        {
-            public string Text { get; set; }
-            public int Value { get; set; }
-
-            public ComboBoxItem(string text, int value)
-            {
-                Text = text;
-                Value = value;
-            }
-
-            public override string ToString()
-            {
-                return Text;
-            }
-        }
+        #endregion
     }
 }

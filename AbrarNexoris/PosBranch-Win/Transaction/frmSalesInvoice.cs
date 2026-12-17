@@ -53,6 +53,7 @@ namespace PosBranch_Win.Transaction
 
         // Add this private field at the class level - after other private fields
         private bool isItemDialogOpen = false;
+        private int _loadedQuotationId = 0;
         private System.Windows.Forms.Timer dialogTimer = new System.Windows.Forms.Timer();
         private bool canOpenDialog = true;
         private DateTime lastDialogCloseTime = DateTime.Now;
@@ -434,6 +435,65 @@ namespace PosBranch_Win.Transaction
         public void LoadBill(long billNo)
         {
             SalesList_OnSalesSelected(billNo, "", 0);
+        }
+
+        public void LoadFromQuotation(int quotationId)
+        {
+            if (quotationId <= 0) return;
+            try
+            {
+                var repo = new Repository.TransactionRepository.SalesQuotationRepository();
+                var data = repo.GetById(quotationId);
+                if (data?.Master == null || data.Master.QuotationId <= 0)
+                {
+                    MessageBox.Show("Quotation not found.", "Load Quotation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                if (string.Equals(data.Master.Status, "Converted", StringComparison.OrdinalIgnoreCase))
+                {
+                    MessageBox.Show($"Quotation {data.Master.QuotationNo} is already converted to Bill #{data.Master.ConvertedBillNo}.", "Already Converted", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                this.Clear();
+                _loadedQuotationId = quotationId;
+
+                if (!string.IsNullOrWhiteSpace(data.Master.CustomerName))
+                {
+                    txtCustomer.Text = data.Master.CustomerName;
+                    lblledger.Text = data.Master.CustomerId.ToString();
+                }
+
+                if (!string.IsNullOrWhiteSpace(data.Master.Paymode) && cmbPaymt != null)
+                {
+                    int pmId = GetPaymentModeIdByName(data.Master.Paymode, DEFAULT_PAYMENT_MODE_ID);
+                    if (pmId > 0) cmbPaymt.Value = pmId;
+                }
+
+                foreach (var d in data.Details)
+                {
+                    int qtyInt = Math.Max(1, (int)Math.Round(d.Qty));
+                    AddItemToGrid(
+                        d.ItemId.ToString(),
+                        d.ItemName,
+                        d.Barcode,
+                        d.UnitName,
+                        d.Rate,
+                        qtyInt,
+                        d.Rate,
+                        (float)(d.Packing > 0 ? d.Packing : 1m));
+                }
+
+                if (data.Master.DiscountAmt > 0)
+                    txtDisc.Text = data.Master.DiscountAmt.ToString("0.00");
+
+                MessageBox.Show($"Loaded Quotation {data.Master.QuotationNo} ({data.Details.Count} items). Press Save/Space when ready to bill.", "Quotation Loaded", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error loading quotation: {ex.Message}", "Load Quotation", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void frmSalesInvoice_FormClosed(object sender, FormClosedEventArgs e)
@@ -909,6 +969,15 @@ namespace PosBranch_Win.Transaction
                 {
                     MessageBox.Show("Please add items to the invoice before processing payment.", "No Items", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
+            }
+            else if (e.Control && e.KeyCode == Keys.Q)
+            {
+                using (var dlg = new PosBranch_Win.DialogBox.FrmQuotationListDialog(openOnly: true))
+                {
+                    if (dlg.ShowDialog(this) == DialogResult.OK && dlg.SelectedQuotationId > 0)
+                        LoadFromQuotation(dlg.SelectedQuotationId);
+                }
+                e.Handled = true;
             }
             else if (e.Control && e.KeyCode == Keys.F10)
             {
@@ -3726,6 +3795,19 @@ namespace PosBranch_Win.Transaction
                     updateActivityDetails ?? $"Sales invoice #{loggedBillNo} {actionText}.",
                     isUpdate && !string.IsNullOrWhiteSpace(updateActivityDetails));
 
+                if (_loadedQuotationId > 0 && loggedBillNo > 0)
+                {
+                    try
+                    {
+                        new Repository.TransactionRepository.SalesQuotationRepository().MarkAsConverted(_loadedQuotationId, loggedBillNo);
+                    }
+                    catch (Exception qEx)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Error marking quotation converted: {qEx.Message}");
+                    }
+                    _loadedQuotationId = 0;
+                }
+
                 if (isUpdate && (wasHoldBill || isEditingHoldBill) && !completedHeldBill)
                 {
                     MessageBox.Show($"Hold bill #{message} updated successfully.", "Hold Bill Updated", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -4166,6 +4248,7 @@ namespace PosBranch_Win.Transaction
                 isEditingHoldBill = false;
                 editingHoldBillNo = 0;
                 isSalesListEditMode = false;
+                _loadedQuotationId = 0;
 
                 // Reset bill number and hide it
                 lblBillNo.Text = "Billno";

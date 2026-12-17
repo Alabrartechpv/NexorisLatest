@@ -303,6 +303,8 @@
     <Reference Include="System.Drawing" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Xml" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="UIAutomationProvider" />
     <Reference Include="UIAutomationTypes" />
   </ItemGroup>
@@ -648,6 +650,9 @@
     </Compile>
     <Compile Include="DialogBox\frmBarcodeDialog.Designer.cs">
       <DependentUpon>frmBarcodeDialog.cs</DependentUpon>
+    </Compile>
+    <Compile Include="DialogBox\FrmQuotationListDialog.cs">
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="DialogBox\frmBillsDialog.cs">
       <SubType>Form</SubType>
@@ -1528,6 +1533,12 @@
     </Compile>
     <Compile Include="Transaction\FrmPurchase.Designer.cs">
       <DependentUpon>FrmPurchase.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Transaction\FrmSalesQuotation.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Transaction\FrmSalesQuotation.Designer.cs">
+      <DependentUpon>FrmSalesQuotation.cs</DependentUpon>
     </Compile>
     <Compile Include="Transaction\frmPurchaseOrder.cs">
       <SubType>Form</SubType>
