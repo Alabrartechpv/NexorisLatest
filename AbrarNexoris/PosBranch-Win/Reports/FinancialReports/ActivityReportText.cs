@@ -358,6 +358,9 @@ namespace PosBranch_Win.Reports.FinancialReports
 
         internal static string SavedForm(string module, string notes, IEnumerable<DataRow> captured, object amount)
         {
+            if (module == "Salesman Stock Assignment" || module == "Salesman Settlement")
+                return ReadLog(notes);
+
             if (IsInvoice(module) || (module == "Sales Return" && captured.Any()))
             {
                 var details = module == "Sales Return" ? SavedSalesReturn(captured, amount)

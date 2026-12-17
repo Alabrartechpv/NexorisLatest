@@ -39,6 +39,7 @@ namespace PosBranch_Win.Transaction
         public FrmStockAdjustment()
         {
             InitializeComponent();
+            SalesmanStockSource.Attach(ultraGrid1);
         }
 
         private bool activityView;
@@ -91,6 +92,11 @@ ORDER BY d.SlNo;", (SqlConnection)repository.DataConnection))
 
                 stockAdjustmentTable = lines;
                 ultraGrid1.DataSource = lines;
+                using (var salesmanRepository = new Repository.MasterRepositry.SalesmanRepository())
+                {
+                    long id = salesmanRepository.GetAdjustmentId(documentNo);
+                    if (id > 0) SalesmanStockSource.Restore(ultraGrid1, "ADJUSTMENT", id);
+                }
                 ultraGrid1.DisplayLayout.Override.AllowUpdate = DefaultableBoolean.False;
                 ultraGrid1.AfterCellUpdate -= UltraGrid1_AfterCellUpdate;
                 ultraGrid1.DoubleClickCell -= UltraGrid1_DoubleClickCell;
@@ -100,6 +106,13 @@ ORDER BY d.SlNo;", (SqlConnection)repository.DataConnection))
                     control.Enabled = false;
                 KeyPreview = false;
             }
+        }
+
+        internal void LoadSalesmanStockItem(int itemId, string barcode, string description, string unit, decimal branchStock, int salesmanId)
+        {
+            int rowIndex = AddItemToGrid(itemId, barcode, description, unit, branchStock);
+            if (rowIndex >= 0 && ultraGrid1.Rows[rowIndex].Cells.Exists(SalesmanStockSource.Column))
+                ultraGrid1.Rows[rowIndex].Cells[SalesmanStockSource.Column].Value = salesmanId;
         }
 
         public void ReturnTable()
@@ -116,6 +129,7 @@ ORDER BY d.SlNo;", (SqlConnection)repository.DataConnection))
             stockAdjustmentTable.Columns.Add("New Balance", typeof(int));
             stockAdjustmentTable.Columns.Add("Qty Difference", typeof(int));
             stockAdjustmentTable.Columns.Add("Status", typeof(string));
+            stockAdjustmentTable.Columns.Add(SalesmanStockSource.Column, typeof(int));
 
             // Set the DataTable as the grid's data source
             ultraGrid1.DataSource = stockAdjustmentTable;
@@ -1218,6 +1232,7 @@ ORDER BY d.SlNo;", (SqlConnection)repository.DataConnection))
                 // 4. Prepare data for repository
                 DataGridView tempGridView = CreateDataGridForRepository();
                 PopulateRepositoryGrid(tempGridView);
+                SalesmanStockSource.Copy(ultraGrid1, tempGridView);
 
                 // 5. Save data through repository
                 stockadjsdetails.LedgerId = ledgerId;
@@ -1429,6 +1444,7 @@ ORDER BY d.SlNo;", (SqlConnection)repository.DataConnection))
                 // 4. Prepare data for repository
                 DataGridView tempGridView = CreateDataGridForRepository();
                 PopulateRepositoryGrid(tempGridView);
+                SalesmanStockSource.Copy(ultraGrid1, tempGridView);
 
                 // 5. Save data through repository
                 stockadjsdetails.LedgerId = Convert.ToInt32(ultlbl_ledgerid.Text);

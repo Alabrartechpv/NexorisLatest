@@ -179,6 +179,7 @@ namespace Repository.TransactionRepository
             var trans = DataConnection.BeginTransaction();
             try
             {
+                SalesmanRepository.Lock(DataConnection, trans);
                 if (string.IsNullOrWhiteSpace(ObjPurchaseMaster.CurSymbol))
                 {
                     ObjPurchaseMaster.CurSymbol = "RM";
@@ -546,6 +547,8 @@ namespace Repository.TransactionRepository
                     System.Diagnostics.Debug.WriteLine($"[PurchaseInvoiceRepository.SavePurchaseInvoice] SyncQueue enqueue warning: {syncEx.Message}");
                 }
 
+                SalesmanRepository.Validate(DataConnection, trans);
+
                 trans.Commit();
 
 
@@ -573,6 +576,7 @@ namespace Repository.TransactionRepository
             var trans = DataConnection.BeginTransaction();
             try
             {
+                SalesmanRepository.Lock(DataConnection, trans);
                 if (string.IsNullOrWhiteSpace(ObjPmaster.CurSymbol))
                 {
                     ObjPmaster.CurSymbol = "RM";
@@ -1045,6 +1049,8 @@ namespace Repository.TransactionRepository
                     System.Diagnostics.Debug.WriteLine($"[PurchaseInvoiceRepository.UpdatePurchase] SyncQueue enqueue warning: {syncEx.Message}");
                 }
 
+                SalesmanRepository.Validate(DataConnection, trans);
+
                 trans.Commit();
             }
             catch (Exception ex)
@@ -1132,6 +1138,7 @@ namespace Repository.TransactionRepository
                     DataConnection.Open();
                 }
                 trans = DataConnection.BeginTransaction();
+                SalesmanRepository.Lock(DataConnection, trans);
 
                 // Capture old purchase details BEFORE POS_Purchase DELETE removes PDetails
                 // POS_Purchase DELETE handles all validations (Vendor Payment, Purchase Return, and projected negative stock)
@@ -1198,6 +1205,7 @@ namespace Repository.TransactionRepository
                 // ATOMIC SYNC QUEUE ENQUEUE (CANCEL/DELETE via Stored Procedure POS_SyncQueue)
                 try
                 {
+
                     Guid deleteGuid = DataConnection.QueryFirstOrDefault<Guid?>(
                         STOREDPROCEDURE.POS_Purchase,
                         new
@@ -1229,6 +1237,7 @@ namespace Repository.TransactionRepository
                 }
 
                 // Commit the transaction
+                SalesmanRepository.Validate(DataConnection, trans);
                 trans.Commit();
             }
             catch (Exception ex)

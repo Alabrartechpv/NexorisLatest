@@ -102,6 +102,16 @@ namespace PosBranch_Win.Reports.SalesReports
             this.Font = new Font("Segoe UI", 9F);
             InitializeBackgroundWorker();
             InitializeForm();
+            var allocated = new Infragistics.Win.Misc.UltraButton
+            {
+                Text = "Assigned Stock & Earnings",
+                Location = new Point(btnExport.Right + 8, btnExport.Top),
+                Size = new Size(170, btnExport.Height)
+            };
+            allocated.Click += (sender, args) => Application.OpenForms.OfType<Home>().FirstOrDefault()?
+                .OpenFormInTabSafe(new Master.frmSalesmanStockReport(), "Salesman Stock Report");
+            panelFilters.ClientArea.Controls.Add(allocated);
+
         }
 
         private void FrmSalesmanwiseSalesSummaryReport_Load(object sender, EventArgs e)
