@@ -26,6 +26,7 @@ namespace PosBranch_Win.Transaction
         private readonly Dropdowns _dropdowns = new Dropdowns();
 
         private int _currentQuotationId = 0;
+        public int CurrentQuotationId => _currentQuotationId;
         private int _currentQuotationSeq = 0;
         private int _selectedCustomerId = 0;
         private string _currentStatus = "Open";
@@ -521,15 +522,62 @@ namespace PosBranch_Win.Transaction
             }
 
             bool isCancelled = string.Equals(_currentStatus, "Cancelled", StringComparison.OrdinalIgnoreCase);
-            _btnConvertToInvoice.Enabled = !isConverted && !isCancelled;
-            bool canCancel = _currentQuotationId > 0 && !isConverted && !isCancelled;
-            _btnCancelQuote.Visible = canCancel;
-            _btnCancelQuote.Enabled = canCancel;
+            bool isLocked = isConverted || isCancelled;
+
+            _btnConvertToInvoice.Enabled = !isLocked;
+            _btnRemoveRow.Enabled = !isLocked;
+            _btnItemLookup.Enabled = !isLocked;
+            _txtBarcodeSearch.ReadOnly = isLocked;
+            if (_grid?.DisplayLayout?.Override != null)
+                _grid.DisplayLayout.Override.AllowUpdate = isLocked ? DefaultableBoolean.False : DefaultableBoolean.True;
+
+            if (_currentQuotationId > 0 && isCancelled)
+            {
+                _btnCancelQuote.Text = "Reopen Quote";
+                _btnCancelQuote.Appearance.BackColor = Color.FromArgb(25, 135, 84);
+                _btnCancelQuote.Appearance.BackColor2 = Color.FromArgb(20, 110, 68);
+                _btnCancelQuote.Visible = true;
+                _btnCancelQuote.Enabled = true;
+            }
+            else if (_currentQuotationId > 0 && !isConverted)
+            {
+                _btnCancelQuote.Text = "Cancel Quote";
+                _btnCancelQuote.Appearance.BackColor = Color.FromArgb(190, 40, 40);
+                _btnCancelQuote.Appearance.BackColor2 = Color.FromArgb(160, 28, 28);
+                _btnCancelQuote.Visible = true;
+                _btnCancelQuote.Enabled = true;
+            }
+            else
+            {
+                _btnCancelQuote.Visible = false;
+                _btnCancelQuote.Enabled = false;
+            }
         }
 
         private void CancelQuotation()
         {
             if (_currentQuotationId <= 0) return;
+
+            if (string.Equals(_currentStatus, "Cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                if (MessageBox.Show($"Reopen Quotation {_txtQuotationNo.Text} so it can be edited and converted?", "Confirm Reopen", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    return;
+
+                try
+                {
+                    _repo.Reopen(_currentQuotationId);
+                    string effectiveStatus = _dtValidUntil.DateTime.Date < DateTime.Today ? "Expired" : "Open";
+                    UpdateStatusBadge(effectiveStatus, null);
+                    MessageBox.Show($"Quotation {_txtQuotationNo.Text} reopened.", "Reopened", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    FocusBarcode();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Error reopening quotation: {ex.Message}", "Reopen Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                return;
+            }
+
             if (MessageBox.Show($"Cancel Quotation {_txtQuotationNo.Text}?", "Confirm Cancel", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
@@ -551,6 +599,11 @@ namespace PosBranch_Win.Transaction
             if (string.Equals(_currentStatus, "Converted", StringComparison.OrdinalIgnoreCase))
             {
                 MessageBox.Show("Converted quotation cannot be modified.", "Sales Quotation", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (string.Equals(_currentStatus, "Cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show("Cancelled quotation cannot be modified. Click 'Reopen Quote' first.", "Sales Quotation", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             SaveQuotation();
@@ -1248,6 +1301,26 @@ namespace PosBranch_Win.Transaction
                 return false;
             }
 
+            if (_dtValidUntil.DateTime.Date < _dtQuoteDate.DateTime.Date)
+            {
+                MessageBox.Show("Valid Until date cannot be earlier than Quotation Date.", "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+
+            foreach (DataRow r in _dtItems.Rows)
+            {
+                if (SafeDec(r["Qty"]) <= 0)
+                {
+                    MessageBox.Show($"Quantity must be greater than zero for '{Convert.ToString(r["ItemName"])}'.", "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
+                }
+                if (SafeDec(r["Rate"]) < 0)
+                {
+                    MessageBox.Show($"Unit Price cannot be negative for '{Convert.ToString(r["ItemName"])}'.", "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
+                }
+            }
+
             try
             {
                 string customerName = _txtCustomer.Text.Trim();
@@ -1311,7 +1384,8 @@ namespace PosBranch_Win.Transaction
                 var saved = _repo.SaveOrUpdate(master, details, isUpdate);
                 _currentQuotationId = saved.QuotationId;
                 _txtQuotationNo.Text = saved.QuotationNo;
-                UpdateStatusBadge("Open", null);
+                string effectiveStatus = _dtValidUntil.DateTime.Date < DateTime.Today ? "Expired" : "Open";
+                UpdateStatusBadge(effectiveStatus, null);
 
                 if (!silentOnSuccess)
                 {
@@ -1412,6 +1486,21 @@ namespace PosBranch_Win.Transaction
 
         private void ConvertToSalesInvoice()
         {
+            if (string.Equals(_currentStatus, "Converted", StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show($"Quotation {_txtQuotationNo.Text} is already converted.", "Convert", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (string.Equals(_currentStatus, "Cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show("Cancelled quotation cannot be converted. Click 'Reopen Quote' first.", "Convert", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (string.Equals(_currentStatus, "Expired", StringComparison.OrdinalIgnoreCase))
+            {
+                if (MessageBox.Show($"Quotation {_txtQuotationNo.Text} expired on {_dtValidUntil.DateTime:dd-MMM-yyyy}. Do you still want to convert it to a Sales Invoice?", "Expired Quotation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    return;
+            }
             if (_dtItems.Rows.Count == 0)
             {
                 MessageBox.Show("Please add items before converting to Sales Invoice.", "Convert", MessageBoxButtons.OK, MessageBoxIcon.Warning);

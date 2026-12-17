@@ -322,9 +322,19 @@ namespace Repository.TransactionRepository
             ExecuteSimpleOp("CANCEL", quotationId, null);
         }
 
+        public void Reopen(int quotationId)
+        {
+            ExecuteSimpleOp("REOPEN", quotationId, null);
+        }
+
         public void MarkAsConverted(int quotationId, long billNo)
         {
             ExecuteSimpleOp("MARK_CONVERTED", quotationId, billNo);
+        }
+
+        public void UnconvertByBillNo(long billNo)
+        {
+            ExecuteSimpleOp("UNCONVERT_BY_BILL", 0, billNo);
         }
 
         private void ExecuteSimpleOp(string op, int quotationId, long? billNo)

@@ -455,6 +455,17 @@ namespace PosBranch_Win.Transaction
                     MessageBox.Show($"Quotation {data.Master.QuotationNo} is already converted to Bill #{data.Master.ConvertedBillNo}.", "Already Converted", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
+                if (string.Equals(data.Master.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
+                {
+                    MessageBox.Show($"Quotation {data.Master.QuotationNo} is Cancelled. Reopen it in Sales Quotation first before converting.", "Cancelled Quotation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                string effStatus = string.IsNullOrWhiteSpace(data.Master.EffectiveStatus) ? data.Master.Status : data.Master.EffectiveStatus;
+                if (string.Equals(effStatus, "Expired", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (MessageBox.Show($"Quotation {data.Master.QuotationNo} expired on {data.Master.ValidUntilDate:dd-MMM-yyyy}. Do you still want to load it?", "Expired Quotation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                        return;
+                }
 
                 this.Clear();
                 _loadedQuotationId = quotationId;
@@ -3770,6 +3781,26 @@ namespace PosBranch_Win.Transaction
                 string.Equals(oldMaster.Status, STATUS_HOLD, StringComparison.OrdinalIgnoreCase);
         }
 
+        private void MarkLoadedQuotationConverted(long billNo)
+        {
+            if (_loadedQuotationId <= 0 || billNo <= 0) return;
+            int convertedQuotationId = _loadedQuotationId;
+            try
+            {
+                new Repository.TransactionRepository.SalesQuotationRepository().MarkAsConverted(convertedQuotationId, billNo);
+                foreach (Form openForm in Application.OpenForms)
+                {
+                    if (openForm is FrmSalesQuotation sq && sq.CurrentQuotationId == convertedQuotationId)
+                        sq.LoadQuotation(convertedQuotationId);
+                }
+            }
+            catch (Exception qEx)
+            {
+                System.Diagnostics.Debug.WriteLine($"Error marking quotation converted: {qEx.Message}");
+            }
+            _loadedQuotationId = 0;
+        }
+
         private void HandleSaveResult(
             bool isUpdate,
             string message,
@@ -3795,18 +3826,7 @@ namespace PosBranch_Win.Transaction
                     updateActivityDetails ?? $"Sales invoice #{loggedBillNo} {actionText}.",
                     isUpdate && !string.IsNullOrWhiteSpace(updateActivityDetails));
 
-                if (_loadedQuotationId > 0 && loggedBillNo > 0)
-                {
-                    try
-                    {
-                        new Repository.TransactionRepository.SalesQuotationRepository().MarkAsConverted(_loadedQuotationId, loggedBillNo);
-                    }
-                    catch (Exception qEx)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"Error marking quotation converted: {qEx.Message}");
-                    }
-                    _loadedQuotationId = 0;
-                }
+                MarkLoadedQuotationConverted(loggedBillNo);
 
                 if (isUpdate && (wasHoldBill || isEditingHoldBill) && !completedHeldBill)
                 {
@@ -5873,6 +5893,7 @@ namespace PosBranch_Win.Transaction
                             sales,
                             updateActivityDetails ?? $"Sales invoice #{savedBillNoForLog} processed.",
                             !string.IsNullOrWhiteSpace(updateActivityDetails));
+                        MarkLoadedQuotationConverted(savedBillNoForLog);
 
                         // SPLIT PAYMENT: Save payment details if provided
                         if (paymentResult.PaymentDetails != null && paymentResult.PaymentDetails.Count > 0)
@@ -6085,6 +6106,20 @@ namespace PosBranch_Win.Transaction
 
                 if (message.Contains("success"))
                 {
+                    try
+                    {
+                        new Repository.TransactionRepository.SalesQuotationRepository().UnconvertByBillNo(billNo);
+                        foreach (Form openForm in Application.OpenForms)
+                        {
+                            if (openForm is FrmSalesQuotation sq && sq.CurrentQuotationId > 0)
+                                sq.LoadQuotation(sq.CurrentQuotationId);
+                        }
+                    }
+                    catch (Exception qEx)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Error reverting quotation on invoice delete: {qEx.Message}");
+                    }
+
                     SaveSalesActivityLog(
                         "DELETE",
                         billNo,
