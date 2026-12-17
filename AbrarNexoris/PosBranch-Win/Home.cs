@@ -3577,12 +3577,31 @@ namespace PosBranch_Win
         private void AddSalesQuotationRibbonTool()
         {
             const string key = "SalesQuotation";
+            Infragistics.Win.UltraWinToolbars.ButtonTool tool;
             if (!ultraToolbarsManager1.Tools.Exists(key))
             {
-                var tool = new Infragistics.Win.UltraWinToolbars.ButtonTool(key);
+                tool = new Infragistics.Win.UltraWinToolbars.ButtonTool(key);
                 tool.SharedProps.Caption = "Sales Quotation";
                 tool.SharedProps.ToolTipText = "Create, manage, and convert Sales Quotations / Estimates";
+                tool.SharedProps.DisplayStyle = Infragistics.Win.UltraWinToolbars.ToolDisplayStyle.ImageAndText;
+                tool.SharedProps.Enabled = true;
+                tool.SharedProps.Visible = true;
+                tool.SharedProps.AppearancesLarge.Appearance.Image = CreateQuotationRibbonIcon(32);
+                tool.SharedProps.AppearancesSmall.Appearance.Image = CreateQuotationRibbonIcon(16);
                 ultraToolbarsManager1.Tools.Add(tool);
+            }
+            else
+            {
+                tool = ultraToolbarsManager1.Tools[key] as Infragistics.Win.UltraWinToolbars.ButtonTool;
+                if (tool != null)
+                {
+                    tool.SharedProps.Visible = true;
+                    tool.SharedProps.Enabled = true;
+                    if (tool.SharedProps.AppearancesLarge.Appearance.Image == null)
+                        tool.SharedProps.AppearancesLarge.Appearance.Image = CreateQuotationRibbonIcon(32);
+                    if (tool.SharedProps.AppearancesSmall.Appearance.Image == null)
+                        tool.SharedProps.AppearancesSmall.Appearance.Image = CreateQuotationRibbonIcon(16);
+                }
             }
 
             // Add only to Customer -> Transaction ribbon group (not Home)
@@ -3602,6 +3621,38 @@ namespace PosBranch_Win
                 instance.InstanceProps.MinimumSizeOnRibbon = Infragistics.Win.UltraWinToolbars.RibbonToolSize.Large;
                 instance.InstanceProps.PreferredSizeOnRibbon = Infragistics.Win.UltraWinToolbars.RibbonToolSize.Large;
             }
+        }
+
+        private static Bitmap CreateQuotationRibbonIcon(int size)
+        {
+            var bmp = new Bitmap(size, size);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+                float s = size / 32f;
+                using (var pageBrush = new SolidBrush(Color.FromArgb(245, 250, 255)))
+                using (var borderPen = new Pen(Color.FromArgb(24, 92, 168), Math.Max(1.2f, 1.8f * s)))
+                using (var hdrBrush = new SolidBrush(Color.FromArgb(24, 92, 168)))
+                using (var linePen = new Pen(Color.FromArgb(70, 130, 195), Math.Max(1f, 1.5f * s)))
+                using (var badgeBrush = new SolidBrush(Color.FromArgb(25, 135, 84)))
+                {
+                    var rect = new RectangleF(5 * s, 3 * s, 20 * s, 26 * s);
+                    g.FillRectangle(pageBrush, rect);
+                    g.DrawRectangle(borderPen, rect.X, rect.Y, rect.Width, rect.Height);
+                    g.FillRectangle(hdrBrush, rect.X, rect.Y, rect.Width, 6 * s);
+                    g.DrawLine(linePen, 8 * s, 13 * s, 22 * s, 13 * s);
+                    g.DrawLine(linePen, 8 * s, 17 * s, 20 * s, 17 * s);
+                    g.DrawLine(linePen, 8 * s, 21 * s, 17 * s, 21 * s);
+                    g.FillEllipse(badgeBrush, 18 * s, 19 * s, 10 * s, 10 * s);
+                    using (var tickPen = new Pen(Color.White, Math.Max(1.2f, 1.8f * s)))
+                    {
+                        g.DrawLine(tickPen, 20.5f * s, 24 * s, 22.5f * s, 26 * s);
+                        g.DrawLine(tickPen, 22.5f * s, 26 * s, 26 * s, 21.5f * s);
+                    }
+                }
+            }
+            return bmp;
         }
 
         private void ultraToolbarsManager1_ToolClick_1(object sender, Infragistics.Win.UltraWinToolbars.ToolClickEventArgs e)
