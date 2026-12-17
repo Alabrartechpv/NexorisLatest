@@ -87,6 +87,7 @@ namespace Repository.TransactionRepository
             var trans = ((SqlConnection)DataConnection).BeginTransaction(IsolationLevel.Serializable);
             try
             {
+                SalesmanRepository.Lock(DataConnection, trans);
                 // Ensure FinYearId is set from session context
                 sales.FinYearId = SessionContext.FinYearId;
                 Netamount = sales.NetAmount;
@@ -548,6 +549,8 @@ namespace Repository.TransactionRepository
                     System.Diagnostics.Debug.WriteLine($"[SalesRepository.SaveSales] SyncQueue enqueue warning: {syncEx.Message}");
                 }
 
+                SalesmanRepository.PostDocument(DataConnection, trans, "SALE", sales.BillNo, dgvItems);
+
                 trans.Commit();
             }
             catch (Exception ex)
@@ -576,6 +579,7 @@ namespace Repository.TransactionRepository
             var trans = ((SqlConnection)DataConnection).BeginTransaction(IsolationLevel.Serializable);
             try
             {
+                SalesmanRepository.Lock(DataConnection, trans);
                 // Check if this bill is CURRENTLY a Hold bill in the database
                 // This determines whether stock was reduced or not when the bill was created
                 // If current status = 'Hold', stock was NOT reduced (so we shouldn't restore it)
@@ -1149,6 +1153,8 @@ namespace Repository.TransactionRepository
                     System.Diagnostics.Debug.WriteLine($"[SalesRepository.UpdateSales] SyncQueue enqueue warning: {syncEx.Message}");
                 }
 
+                SalesmanRepository.PostDocument(DataConnection, trans, "SALE", sales.BillNo, dgvItems);
+
                 trans.Commit();
             }
             catch (Exception)
@@ -1177,6 +1183,7 @@ namespace Repository.TransactionRepository
             var trans = ((SqlConnection)DataConnection).BeginTransaction(IsolationLevel.Serializable);
             try
             {
+                SalesmanRepository.Lock(DataConnection, trans);
                 // Validate input parameters
                 if (sales == null)
                 {
@@ -1574,6 +1581,7 @@ namespace Repository.TransactionRepository
                 // NOTE: Voucher entries are NOT created for hold bills
                 // They will be created when the bill is completed/finalized with payment
                 // This is the correct accounting practice - uncommitted sales should not create journal entries
+                SalesmanRepository.PostDocument(DataConnection, trans, "SALE", sales.BillNo, dgvItems, held: true);
                 trans.Commit();
                 return sales.BillNo.ToString(); // Return the bill number as success
             }
@@ -1616,6 +1624,7 @@ namespace Repository.TransactionRepository
 
                 try
                 {
+                SalesmanRepository.Lock(DataConnection, trans);
                     // Step 1: Delete sales details WITHOUT restoring stock
                     // IMPORTANT: Since hold bills do NOT reduce stock, we should not try to restore it
                     // Use the _POS_SDetails_Win_Hold stored procedure with DELETE_HOLD operation
@@ -1652,6 +1661,7 @@ namespace Repository.TransactionRepository
                         trans,
                         commandType: CommandType.StoredProcedure
                     ).ToList();
+                    SalesmanRepository.PostDocument(DataConnection, trans, "SALE", billNo, deleted: true);
                     trans.Commit();
                     return "SUCCESS";
                 }
@@ -3046,6 +3056,7 @@ namespace Repository.TransactionRepository
                 {
                     try
                     {
+                SalesmanRepository.Lock(DataConnection, trans);
                         // Use the stored procedure for deletion
                         using (SqlCommand cmd = new SqlCommand(STOREDPROCEDURE._POS_Sales_Win, (SqlConnection)DataConnection, trans))
                         {
@@ -3065,6 +3076,7 @@ namespace Repository.TransactionRepository
 
                             if (result != null && result.ToString() == "SUCCESS")
                             {
+                                SalesmanRepository.PostDocument(DataConnection, trans, "SALE", billNo, deleted: true);
                                 trans.Commit();
                                 return "Sales invoice deleted successfully!";
                             }

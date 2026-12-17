@@ -87,6 +87,7 @@ namespace PosBranch_Win
             new ReportNavigatorDefinition("Sales", "Sales Return Audit Report", "SalesReturnAuditReport", isReturnReport: true),
             new ReportNavigatorDefinition("Sales", "Sales Profit", "SalesProfit"),
             new ReportNavigatorDefinition("Sales", "Salesman Incentive Report", "SalesmanIncentiveReport"),
+            new ReportNavigatorDefinition("Sales", "Salesman Stock Report", "SalesmanStockReport"),
             new ReportNavigatorDefinition("Sales", "Sales Hold Report", "SalesHoldReport"),
             new ReportNavigatorDefinition("Sales", "Daily Sales", "DSales"),
             new ReportNavigatorDefinition("Sales", "Counter Report", "CounterReport"),
@@ -176,6 +177,7 @@ namespace PosBranch_Win
 
             // Ensure Purchase, Stock Adjustment, Purchase Return, Sales Return, Payment, Receipt buttons exist in Home ribbon
             EnsureHomeTransactionRibbonButtons();
+            EnsureSalesmanMasterButton();
 
             // Ribbon tools are now serialized in the designer (Home.Designer.cs)
 
@@ -1800,6 +1802,7 @@ namespace PosBranch_Win
 
             // Ensure Purchase, Stock Adjustment, Purchase Return, Sales Return, Payment, Receipt buttons exist in Home ribbon
             EnsureHomeTransactionRibbonButtons();
+            EnsureSalesmanMasterButton();
 
             // Apply active persistent language to Home and all controls
             ApplyLanguageToAllForms();
@@ -1810,6 +1813,22 @@ namespace PosBranch_Win
         /// Scans ALL tabs and groups to find the one that contains UnitMaster/Users/Paymode.
         /// Safe to call multiple times — never creates duplicates.
         /// </summary>
+        private void EnsureSalesmanMasterButton()
+        {
+            var group = ultraToolbarsManager1.Ribbon.Tabs["ribbon1"].Groups["ItemMasterGroup"];
+            foreach (var entry in new[] { new { Key = "SalesmanMaster", Caption = "Salesman Master" },
+                new { Key = "SalesmanStockReport", Caption = "Salesman Stock Report" } })
+            {
+                if (!ultraToolbarsManager1.Tools.Exists(entry.Key))
+                {
+                    var tool = new Infragistics.Win.UltraWinToolbars.ButtonTool(entry.Key);
+                    tool.SharedProps.Caption = entry.Caption;
+                    ultraToolbarsManager1.Tools.Add(tool);
+                }
+                if (!group.Tools.Exists(entry.Key)) group.Tools.AddTool(entry.Key);
+            }
+        }
+
         private void EnsureItemTypeRibbonButton()
         {
             try
@@ -3513,6 +3532,12 @@ namespace PosBranch_Win
             if (tk == "CounterReport") return "counterreport";
             if (tk == "SalesProfit") return "salesprofit";
             if (tk == "SalesmanIncentiveReport") return "salesmanincentive";
+            if (string.Equals(tk, "SalesmanStockReport", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(tk, "Salesman Stock Report", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(tk, nameof(Master.frmSalesmanStockReport), StringComparison.OrdinalIgnoreCase)) return "salesreport";
+            if (string.Equals(tk, "SalesmanMaster", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(tk, "Salesman Master", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(tk, nameof(Master.frmSalesmanMaster), StringComparison.OrdinalIgnoreCase)) return "users";
             if (tk == "SalesHoldReport" || tk == "Tool_SalesHoldReport") return "salesreport";
             if (tk == "ReOrder") return "smartreorder";
             return tk;
@@ -3567,6 +3592,17 @@ namespace PosBranch_Win
 
         private void ultraToolbarsManager1_ToolClick_1(object sender, Infragistics.Win.UltraWinToolbars.ToolClickEventArgs e)
         {
+            if (e.Tool.Key == "SalesmanStockReport")
+            {
+                OpenFormInTabSafe(new Master.frmSalesmanStockReport(), "Salesman Stock Report");
+                return;
+            }
+            if (e.Tool.Key == "SalesmanMaster")
+            {
+                OpenFormInTabSafe(new Master.frmSalesmanMaster(), "Salesman Master");
+                return;
+            }
+
             string toolKey = e.Tool.Key?.Trim();
 
             // Debug the clicked tool key
@@ -7374,6 +7410,7 @@ namespace PosBranch_Win
                     keyToExecute == "SalesmanwiseSalesSummaryReport" ||
                     keyToExecute == "ItemwiseSalesSummaryReport" ||
                     keyToExecute == "SalesmanIncentiveReport" ||
+                    keyToExecute == "SalesmanStockReport" ||
                     keyToExecute == "SalesHoldReport" ||
                     keyToExecute == "CounterReport" ||
                     keyToExecute == "ShiftReconciliationReport" ||
@@ -7583,6 +7620,8 @@ namespace PosBranch_Win
                     return (teal, null, "Review profit on sales");
                 case "SalesmanIncentiveReport":
                     return (teal, null, "Review salesperson incentives");
+                case "SalesmanStockReport":
+                    return (teal, null, "Review assigned stock and earnings");
                 case "SalesHoldReport":
                     return (amber, dashboard == null ? null : Money(dashboard.HoldBillsValue),
                         dashboard == null ? "Review sales bills on hold" : $"{dashboard.HoldBillsCount:N0} bills on hold");

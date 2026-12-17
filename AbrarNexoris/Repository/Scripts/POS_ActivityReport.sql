@@ -345,6 +345,35 @@ BEGIN
         CONVERT(uniqueidentifier,NULL) AS AuditGroupId
     INTO #Events FROM Events e WHERE e.Category IN (N'Transaction',N'Payment',N'Master',N'User',N'Counter');
 
+    -- Assignment and settlement operations have their own persistent transaction records.
+    IF OBJECT_ID(N'dbo.SalesmanStockAssignmentMaster',N'U') IS NOT NULL
+    BEGIN
+        EXEC sys.sp_executesql N'
+        INSERT #Events(ActivityDate,CompanyId,BranchId,FinYearId,UserId,UserName,CounterId,CounterName,
+          Category,Module,ActionType,DocumentNo,RowVersion,Amount,Source,Details,AuditGroupId)
+        SELECT h.CreatedOn,h.CompanyId,h.BranchId,h.FinYearId,h.UserId,NULL,NULL,NULL,
+          N''Transaction'',N''Salesman Stock Assignment'',N''SAVE'',CONVERT(nvarchar(100),h.AssignmentId),NULL,NULL,N''Salesman stock ledger'',
+          CONCAT(COALESCE(f.SalesmanName,N''General Stock''),N'' → '',COALESCE(t.SalesmanName,N''General Stock''),
+             N'' · '',im.Description,N'' · Qty '',d.Qty,N'' · Cost '',d.UnitCost,N'' · '',h.Remarks),NULL
+        FROM dbo.SalesmanStockAssignmentMaster h JOIN dbo.SalesmanStockAssignmentDetails d ON d.AssignmentId=h.AssignmentId
+          LEFT JOIN dbo.SalesmanMaster f ON f.SalesmanId=h.FromSalesmanId
+          LEFT JOIN dbo.SalesmanMaster t ON t.SalesmanId=h.ToSalesmanId
+          LEFT JOIN dbo.ItemMaster im ON im.ItemId=d.ItemId
+        WHERE h.CompanyId=@CompanyId AND h.CreatedOn>=@FromDate AND h.CreatedOn<@ToExclusive
+          AND (@BranchId IS NULL OR h.BranchId=@BranchId)
+        UNION ALL
+        SELECT h.CreatedOn,h.CompanyId,h.BranchId,h.FinYearId,h.UserId,NULL,NULL,NULL,
+          N''Transaction'',N''Salesman Settlement'',N''SAVE'',CONVERT(nvarchar(100),h.SettlementId),NULL,NULL,N''Salesman stock ledger'',
+          CONCAT(sm.SalesmanName,N'' · '',im.Description,N'' · System '',h.SystemQty,N'' · Physical '',h.PhysicalQty,
+             N'' · Difference '',h.PhysicalQty-h.SystemQty,N'' · '',h.Remarks),NULL
+        FROM dbo.SalesmanSettlement h JOIN dbo.SalesmanMaster sm ON sm.SalesmanId=h.SalesmanId
+          LEFT JOIN dbo.ItemMaster im ON im.ItemId=h.ItemId
+        WHERE h.CompanyId=@CompanyId AND h.CreatedOn>=@FromDate AND h.CreatedOn<@ToExclusive
+          AND (@BranchId IS NULL OR h.BranchId=@BranchId)',
+          N'@CompanyId int,@BranchId int,@FromDate date,@ToExclusive datetime2(3)',
+          @CompanyId,@BranchId,@FromDate,@ToExclusive;
+    END;
+
     -- Report real state transitions, even if an older client did not record an operator.
     -- Grouping keeps the bill allocations and ledger postings with their parent.
     SELECT header.EventId, CASE WHEN MAX(state.AfterCancelled)=1 THEN N'DELETE' ELSE N'REACTIVATE' END AS ActionType

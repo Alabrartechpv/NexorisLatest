@@ -88,6 +88,8 @@
     <Compile Include="MasterRepositry\UsersRepository.cs" />
     <Compile Include="OpeningStockRepo.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="MasterRepositry\SalesmanRepository.cs" />
+    <EmbeddedResource Include="Scripts\POS_SalesmanStock.sql" />
     <Compile Include="Accounts\JournalVoucherRepository.cs" />
     <Compile Include="ReportRepository\ItemReportRepo.cs" />
     <Compile Include="ReportRepository\AuditTrailReportRepository.cs" />

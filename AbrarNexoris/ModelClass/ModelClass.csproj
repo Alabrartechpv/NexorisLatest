@@ -81,6 +81,7 @@
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="PurchaseInvoiceModel.cs" />
     <Compile Include="Report\ItemReportModel.cs" />
+    <Compile Include="Master\SalesmanMasterModel.cs" />
     <Compile Include="Report\SalesmanIncentiveReportModel.cs" />
     <Compile Include="Report\SmartReorderItemModel.cs" />
     <Compile Include="Report\AuditTrailModel.cs" />

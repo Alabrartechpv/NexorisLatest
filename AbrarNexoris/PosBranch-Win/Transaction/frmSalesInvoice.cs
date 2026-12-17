@@ -330,6 +330,7 @@ namespace PosBranch_Win.Transaction
         public frmSalesInvoice()
         {
             InitializeComponent();
+            SalesmanStockSource.Attach(ultraGrid1);
             InitializeCostDisplayFeatures();
 
             // Initialize the timer for dialog control
@@ -1119,7 +1120,7 @@ namespace PosBranch_Win.Transaction
                     sales.LedgerID = 0;
                     lblledger.Text = "0";
                 }
-                txtSalesPerson.Text = DataBase.UserName ?? "";
+                ResetSalesPerson();
 
                 // Initialize grid and UI
                 SubTotal = 0;
@@ -3347,7 +3348,7 @@ namespace PosBranch_Win.Transaction
             sales.BillDate = currentDate;
             sales.CustomerName = txtCustomer.Text;
             sales.UserId = ParseInt(DataBase.UserId, 1);
-            sales.EmpID = ParseInt(DataBase.UserId, 1);
+            sales.EmpID = selectedSalesmanUserId ?? ParseInt(DataBase.UserId, 1);
             sales._Operation = OPERATION_CREATE;
 
             // Get default state from database
@@ -3554,7 +3555,7 @@ namespace PosBranch_Win.Transaction
             sales.BillDate = currentDate;
             sales.CustomerName = txtCustomer.Text;
             sales.UserId = ParseInt(DataBase.UserId, 1);
-            sales.EmpID = ParseInt(DataBase.UserId, 1);
+            sales.EmpID = selectedSalesmanUserId ?? ParseInt(DataBase.UserId, 1);
             sales._Operation = isUpdate ? OPERATION_UPDATE : OPERATION_CREATE;
 
             // Get default state from database
@@ -3834,6 +3835,15 @@ namespace PosBranch_Win.Transaction
         private DataGridView ConvertUltraGridToDataGridView(UltraGrid ultraGrid)
         {
             DataGridView grid = operations.ConvertDataTableToDataGridView(ultraGrid.DataSource as DataTable);
+            if (ultraGrid.DataSource is DataTable source && source.Columns.Contains(SalesmanStockSource.Column))
+            {
+                grid.Columns.Add(SalesmanStockSource.Column, SalesmanStockSource.Column);
+                for (int index = 0; index < grid.Rows.Count; index++)
+                {
+                    grid.Rows[index].Cells[SalesmanStockSource.Column].Value = source.Rows[index][SalesmanStockSource.Column];
+                    grid.Rows[index].Cells["SlNO"].Value = index + 1;
+                }
+            }
             AddSalesActivityGridCells(grid);
             return grid;
         }
@@ -3920,7 +3930,7 @@ namespace PosBranch_Win.Transaction
                 sales.BillDate = GetValidSqlDateTime(DateTime.Now);
                 sales.CustomerName = txtCustomer.Text;
                 sales.UserId = ParseInt(DataBase.UserId, 1);
-                sales.EmpID = ParseInt(DataBase.UserId, 1);
+                sales.EmpID = selectedSalesmanUserId ?? ParseInt(DataBase.UserId, 1);
 
                 // Get default state from database
                 LoadDefaultState();
@@ -4241,9 +4251,61 @@ namespace PosBranch_Win.Transaction
             }
         }
 
+        private int selectedSalesmanId;
+        private int? selectedSalesmanUserId;
+        private HashSet<long> salesmanItems = new HashSet<long>();
+
         private void ResetSalesPerson()
         {
+            selectedSalesmanId = 0;
+            selectedSalesmanUserId = null;
+            salesmanItems.Clear();
             txtSalesPerson.Text = DataBase.UserName;
+            using (var repository = new SalesmanRepository())
+            {
+                DataTable people = repository.GetSalesmen();
+                if (people.Columns.Count == 0) return;
+                DataRow[] linked = people.Select($"IsActive = true AND UserId = {SessionContext.UserId}");
+                if (linked.Length == 1) ApplySalesmanProfile(linked[0], false);
+            }
+        }
+
+        private void ApplySalesmanProfile(DataRow row, bool assignExistingLines)
+        {
+            selectedSalesmanId = Convert.ToInt32(row["SalesmanId"]);
+            selectedSalesmanUserId = row.IsNull("UserId") ? (int?)null : Convert.ToInt32(row["UserId"]);
+            txtSalesPerson.Text = Convert.ToString(row["SalesmanName"]);
+            using (var repository = new SalesmanRepository())
+                salesmanItems = repository.AssignedItems(selectedSalesmanId);
+            if (assignExistingLines && ultraGrid1.DataSource is DataTable table && table.Columns.Contains(SalesmanStockSource.Column))
+            {
+                foreach (DataRow line in table.Rows)
+                    if (line.IsNull(SalesmanStockSource.Column))
+                        line[SalesmanStockSource.Column] = salesmanItems.Contains(Convert.ToInt64(line["ItemId"])) ? selectedSalesmanId : 0;
+            }
+        }
+
+        private bool SelectSalesmanProfile()
+        {
+            using (var repository = new SalesmanRepository())
+            {
+                DataTable people = repository.GetSalesmen();
+                if (people.Columns.Count == 0 || people.Rows.Count == 0) return false;
+                using (var dialog = new Form { Text = "Select Salesman", Width = 430, Height = 380, StartPosition = FormStartPosition.CenterParent })
+                using (var list = new ListBox { Dock = DockStyle.Fill, DisplayMember = "SalesmanName" })
+                {
+                    var activePeople = new DataView(people) { RowFilter = "IsActive = true" };
+                    list.DataSource = activePeople;
+                    var choose = new Button { Text = "Select", Dock = DockStyle.Bottom, DialogResult = DialogResult.OK };
+                    dialog.Controls.Add(list);
+                    dialog.Controls.Add(choose);
+                    dialog.AcceptButton = choose;
+                    list.DoubleClick += (sender, args) => dialog.DialogResult = DialogResult.OK;
+                    if (dialog.ShowDialog(this) == DialogResult.OK && list.SelectedItem is DataRowView selected)
+                        ApplySalesmanProfile(selected.Row, true);
+                    return true;
+                }
+            }
         }
 
         private void ResetPriceLevel()
@@ -4785,6 +4847,7 @@ namespace PosBranch_Win.Transaction
 
         public void GetMyBill(SalesMaster master)
         {
+            selectedSalesmanUserId = master.EmpID > 0 ? (int?)master.EmpID : null;
             // Store all important properties from the master bill
             sales.BillNo = master.BillNo;
             sales.VoucherID = master.VoucherID;
@@ -5238,6 +5301,8 @@ namespace PosBranch_Win.Transaction
                     DataRow newRow = dt.NewRow();
                     newRow["SlNO"] = dt.Rows.Count + 1;
                     newRow["ItemId"] = itemId;
+                    if (dt.Columns.Contains(SalesmanStockSource.Column) && selectedSalesmanId > 0 && salesmanItems.Contains(Convert.ToInt64(itemId)))
+                        newRow[SalesmanStockSource.Column] = selectedSalesmanId;
                     newRow["BarCode"] = barcode;
                     newRow["ItemName"] = itemName;
                     newRow["Unit"] = unit;
@@ -5616,6 +5681,9 @@ namespace PosBranch_Win.Transaction
 
                     dt.Rows.Add(newRow);
                 }
+
+                if (details.Length > 0)
+                    SalesmanStockSource.Restore(ultraGrid1, "SALE", details[0].BillNo);
 
                 ApplyItemStatusesToSalesGrid();
 
@@ -7076,6 +7144,7 @@ namespace PosBranch_Win.Transaction
                 // Create a DataTable to hold the grid data
                 DataTable dt = new DataTable();
                 dt.Columns.Add("SlNO", typeof(int));
+                dt.Columns.Add(SalesmanStockSource.Column, typeof(int));
                 dt.Columns.Add("ItemId", typeof(int));
                 dt.Columns.Add("BarCode", typeof(string));
                 dt.Columns.Add("DescriptionId", typeof(int));
@@ -7440,6 +7509,7 @@ namespace PosBranch_Win.Transaction
 
                 // Update the sales invoice form with bill information
                 SalesMaster sm = sale.ListSales.First(); // Just use the first record
+                selectedSalesmanUserId = sm.EmpID > 0 ? (int?)sm.EmpID : null;
                 txtNetTotal.Text = sm.NetAmount.ToString();
                 txtSubtotal.Text = sm.SubTotal.ToString();
                 txtCustomer.Text = sm.CustomerName.ToString();
@@ -8237,7 +8307,7 @@ namespace PosBranch_Win.Transaction
         }
         private void ShowSalesPersonDialog()
         {
-            bool isAdmin = string.Equals(SessionContext.UserLevel, "Administrator", StringComparison.OrdinalIgnoreCase);
+            bool isAdmin = SessionContext.IsAdmin;
             if (!isAdmin)
             {
                 return; // Only administrators can change the salesperson
@@ -8250,6 +8320,7 @@ namespace PosBranch_Win.Transaction
                 canOpenDialog = false;
                 try
                 {
+                    if (SelectSalesmanProfile()) return;
                     using (frmSalesPersonDial salesperson = new frmSalesPersonDial())
                     {
                         salesperson.OnSalesPersonSelected += (name) =>

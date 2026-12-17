@@ -548,6 +548,9 @@ namespace PosBranch_Win.Reports.FinancialReports
 
             switch (module)
             {
+                case "Salesman Stock Assignment":
+                case "Salesman Settlement":
+                    return new frmSalesmanStockReport();
                 case "General Payment": return new FrmGeneralPayment(document);
                 case "General Receipt": return new FrmGeneralReceipt(document);
                 case "Vendor Payment": return new FrmPayment(id);

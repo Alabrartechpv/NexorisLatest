@@ -1144,6 +1144,23 @@ namespace PosBranch_Win.Master
         {
             this.StartPosition = FormStartPosition.CenterScreen;
             InitializeComponent();
+            var salesmanStockButton = new Button
+            {
+                Text = "Salesman Stock",
+                AutoSize = true,
+                Location = new Point(label33.Right + 12, label33.Top - 3),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left
+            };
+            salesmanStockButton.Click += (sender, args) =>
+            {
+                int itemId = CurrentItemId;
+                if (itemId <= 0) return;
+                var host = Application.OpenForms.OfType<Home>().FirstOrDefault();
+                host?.OpenFormInTabSafe(new frmSalesmanStockReport(itemId), $"Salesman Stock - Item #{itemId}");
+            };
+            label33.Parent.Controls.Add(salesmanStockButton);
+            salesmanStockButton.BringToFront();
+
             ApplyAppearanceTheme();
         }
 

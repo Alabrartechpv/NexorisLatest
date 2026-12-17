@@ -58,6 +58,7 @@ namespace Repository.TransactionRepository
                     DataConnection.Open();
 
                 transaction = (SqlTransaction)DataConnection.BeginTransaction();
+                SalesmanRepository.Lock(DataConnection, transaction);
 
                 // 1. Generate voucher IDs for Source and Target branches
                 Voucher sourceVoucher = new Voucher
@@ -302,6 +303,8 @@ namespace Repository.TransactionRepository
                     };
                     DataConnection.Execute(STOREDPROCEDURE.POS_Vouchers, vCredit, transaction, commandType: CommandType.StoredProcedure);
                 }
+
+                SalesmanRepository.Validate(DataConnection, transaction);
 
                 transaction.Commit();
                 return "success";
