@@ -72,6 +72,7 @@ namespace PosBranch_Win.Transaction
         public frmSalesReturn()
         {
             InitializeComponent();
+            SalesmanStockSource.Attach(ultraGrid1);
             this.KeyPreview = true;
             this.Shown += new EventHandler(frmSalesReturn_Shown);
             this.Enter += new EventHandler(frmSalesReturn_Enter);
@@ -152,6 +153,7 @@ namespace PosBranch_Win.Transaction
                 // Create a DataTable to hold the grid data
                 DataTable dt = new DataTable();
                 dt.Columns.Add("SlNo", typeof(int));
+                dt.Columns.Add(SalesmanStockSource.Column, typeof(int));
                 dt.Columns.Add("ItemId", typeof(int));
                 dt.Columns.Add("ItemName", typeof(string));
                 dt.Columns.Add("Barcode", typeof(string));
@@ -244,6 +246,9 @@ namespace PosBranch_Win.Transaction
                 {
                     switch (column.Key)
                     {
+                        case SalesmanStockSource.Column:
+                            column.CellActivation = Activation.AllowEdit;
+                            break;
                         case "SlNo":
                             column.Header.Caption = "SlNo";
                             column.Width = 100;
@@ -648,6 +653,7 @@ namespace PosBranch_Win.Transaction
                 // Create a temporary DataGridView to store only selected rows
                 DataGridView tempDgv = new DataGridView();
                 tempDgv.Columns.Add("SlNo", "SlNo");
+                tempDgv.Columns.Add(SalesmanStockSource.Column, SalesmanStockSource.Column);
                 tempDgv.Columns.Add("ItemId", "ItemId");
                 tempDgv.Columns.Add("ItemName", "ItemName");
                 tempDgv.Columns.Add("BarCode", "BarCode");
@@ -672,6 +678,8 @@ namespace PosBranch_Win.Transaction
                     {
                         int index = tempDgv.Rows.Add();
                         tempDgv.Rows[index].Cells["SlNo"].Value = row.Cells["SlNo"].Value;
+                        if (row.Cells.Exists(SalesmanStockSource.Column))
+                            tempDgv.Rows[index].Cells[SalesmanStockSource.Column].Value = row.Cells[SalesmanStockSource.Column].Value;
                         tempDgv.Rows[index].Cells["ItemId"].Value = row.Cells["ItemId"].Value;
                         tempDgv.Rows[index].Cells["ItemName"].Value = row.Cells["ItemName"].Value;
                         tempDgv.Rows[index].Cells["BarCode"].Value = row.Cells["Barcode"].Value; // Fixed: use "Barcode" not "BarCode"
@@ -874,10 +882,12 @@ namespace PosBranch_Win.Transaction
                 string message;
                 if (isUpdate)
                 {
+
                     message = operations.UpdateSalesReturn(SReturn, tempDgv);
                 }
                 else
                 {
+
                     message = operations.saveSR(SReturn, null, tempDgv);
                 }
 
@@ -3183,7 +3193,7 @@ namespace PosBranch_Win.Transaction
                     // Ensure editable columns are properly set
                     foreach (UltraGridColumn column in ultraGrid1.DisplayLayout.Bands[0].Columns)
                     {
-                        if (column.Key == "Unit" || column.Key == "UnitPrice" || column.Key == "Qty" || column.Key == "Reason")
+                        if (column.Key == "Unit" || column.Key == "UnitPrice" || column.Key == "Qty" || column.Key == "Reason" || column.Key == SalesmanStockSource.Column)
                         {
                             column.CellActivation = Activation.AllowEdit;
                         }
@@ -3207,6 +3217,7 @@ namespace PosBranch_Win.Transaction
 
                     // Add columns to match your grid structure
                     dt.Columns.Add("SlNo", typeof(int));
+                dt.Columns.Add(SalesmanStockSource.Column, typeof(int));
                     dt.Columns.Add("ItemId", typeof(long));
                     dt.Columns.Add("ItemName", typeof(string));
                     dt.Columns.Add("Barcode", typeof(string));
@@ -3328,7 +3339,7 @@ namespace PosBranch_Win.Transaction
                     // Configure columns to ensure they're editable
                     foreach (UltraGridColumn column in ultraGrid1.DisplayLayout.Bands[0].Columns)
                     {
-                        if (column.Key == "Unit" || column.Key == "UnitPrice" || column.Key == "Qty" || column.Key == "Reason")
+                        if (column.Key == "Unit" || column.Key == "UnitPrice" || column.Key == "Qty" || column.Key == "Reason" || column.Key == SalesmanStockSource.Column)
                         {
                             column.CellActivation = Activation.AllowEdit;
                         }
@@ -3342,6 +3353,7 @@ namespace PosBranch_Win.Transaction
                     // Force focus to the first editable cell
                     FocusFirstUnitCell();
                 }
+                SalesmanStockSource.Restore(ultraGrid1, "RETURN", returnNo);
             }
             catch (Exception ex)
             {
@@ -3468,6 +3480,7 @@ namespace PosBranch_Win.Transaction
                 // Create initial DataTable
                 DataTable dt = new DataTable();
                 dt.Columns.Add("SlNo", typeof(int));
+                dt.Columns.Add(SalesmanStockSource.Column, typeof(int));
                 dt.Columns.Add("ItemId", typeof(int));
                 dt.Columns.Add("ItemName", typeof(string));
                 dt.Columns.Add("Barcode", typeof(string));
@@ -3590,6 +3603,9 @@ namespace PosBranch_Win.Transaction
 
                     switch (column.Key)
                     {
+                        case SalesmanStockSource.Column:
+                            column.CellActivation = Activation.AllowEdit;
+                            break;
                         case "SlNo":
                             column.Header.Caption = "SlNo";
                             column.Width = slNoWidth;
@@ -3742,6 +3758,9 @@ namespace PosBranch_Win.Transaction
                     {
                         switch (column.Key)
                         {
+                            case SalesmanStockSource.Column:
+                                column.CellActivation = Activation.AllowEdit;
+                                break;
                             case "SlNo":
                                 column.Header.Caption = "SlNo";
                                 column.Width = 50;
@@ -4865,6 +4884,7 @@ namespace PosBranch_Win.Transaction
                     // Create a temporary DataGridView to store only selected rows
                     DataGridView tempDgv = new DataGridView();
                     tempDgv.Columns.Add("SlNo", "SlNo");
+                tempDgv.Columns.Add(SalesmanStockSource.Column, SalesmanStockSource.Column);
                     tempDgv.Columns.Add("ItemId", "ItemId");
                     tempDgv.Columns.Add("ItemName", "ItemName");
                     tempDgv.Columns.Add("BarCode", "BarCode");
@@ -4922,6 +4942,8 @@ namespace PosBranch_Win.Transaction
 
                             int index = tempDgv.Rows.Add();
                             tempDgv.Rows[index].Cells["SlNo"].Value = slNo++;
+                        if (row.Cells.Exists(SalesmanStockSource.Column))
+                            tempDgv.Rows[index].Cells[SalesmanStockSource.Column].Value = row.Cells[SalesmanStockSource.Column].Value;
                             tempDgv.Rows[index].Cells["ItemId"].Value = row.Cells["ItemId"].Value;
                             tempDgv.Rows[index].Cells["ItemName"].Value = row.Cells["ItemName"].Value;
 
@@ -5083,6 +5105,7 @@ namespace PosBranch_Win.Transaction
 
 
                     // Call the repository to update the sales return
+
                     string message = operations.UpdateSalesReturn(SReturn, tempDgv);
                     MessageBox.Show(message);
 
@@ -5758,6 +5781,7 @@ namespace PosBranch_Win.Transaction
                 // Create a temporary DataGridView to store only selected rows
                 DataGridView tempDgv = new DataGridView();
                 tempDgv.Columns.Add("SlNo", "SlNo");
+                tempDgv.Columns.Add(SalesmanStockSource.Column, SalesmanStockSource.Column);
                 tempDgv.Columns.Add("ItemId", "ItemId");
                 tempDgv.Columns.Add("ItemName", "ItemName");
                 tempDgv.Columns.Add("BarCode", "BarCode");
@@ -5781,6 +5805,8 @@ namespace PosBranch_Win.Transaction
                     {
                         int index = tempDgv.Rows.Add();
                         tempDgv.Rows[index].Cells["SlNo"].Value = row.Cells["SlNo"].Value;
+                        if (row.Cells.Exists(SalesmanStockSource.Column))
+                            tempDgv.Rows[index].Cells[SalesmanStockSource.Column].Value = row.Cells[SalesmanStockSource.Column].Value;
                         tempDgv.Rows[index].Cells["ItemId"].Value = row.Cells["ItemId"].Value;
                         tempDgv.Rows[index].Cells["ItemName"].Value = row.Cells["ItemName"].Value;
                         tempDgv.Rows[index].Cells["BarCode"].Value = row.Cells["Barcode"].Value; // Fixed: use "Barcode" not "BarCode"
@@ -5943,10 +5969,12 @@ namespace PosBranch_Win.Transaction
                 string message;
                 if (isUpdate)
                 {
+
                     message = operations.UpdateSalesReturn(SReturn, tempDgv);
                 }
                 else
                 {
+
                     message = operations.saveSR(SReturn, null, tempDgv);
                 }
 

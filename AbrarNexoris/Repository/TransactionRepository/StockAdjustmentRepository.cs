@@ -206,6 +206,7 @@ namespace Repository.TransactionRepository
                     DataConnection.Open();
 
                 transaction = (SqlTransaction)DataConnection.BeginTransaction();
+                SalesmanRepository.Lock(DataConnection, transaction);
 
                 // 1. Generate voucher number for the adjustment
                 voucher._Operation = "GENERATENUMBER";
@@ -633,6 +634,7 @@ namespace Repository.TransactionRepository
                 }
 
                 // 6. Commit the transaction - ALL operations successful
+                SalesmanRepository.PostDocument(DataConnection, transaction, "ADJUSTMENT", masterId, itemsGrid);
                 transaction.Commit();
                 return "success";
             }
@@ -713,6 +715,7 @@ namespace Repository.TransactionRepository
                     DataConnection.Open();
 
                 trans = (SqlTransaction)DataConnection.BeginTransaction();
+                SalesmanRepository.Lock(DataConnection, trans);
                 sk._Operation = "UPDATE";
                 sk.CompanyId = SessionContext.CompanyId;
                 sk.FinYearId = SessionContext.FinYearId;
@@ -1077,6 +1080,8 @@ namespace Repository.TransactionRepository
                     {
                         System.Diagnostics.Debug.WriteLine($"[StockAdjustmentRepository.updateStock] SyncQueue warning: {syncEx.Message}");
                     }
+
+                    SalesmanRepository.PostDocument(DataConnection, trans, "ADJUSTMENT", sk.Id, dgv_stockadjustment);
 
                     trans.Commit();
                     return "success";

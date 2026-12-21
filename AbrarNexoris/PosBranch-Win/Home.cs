@@ -87,6 +87,7 @@ namespace PosBranch_Win
             new ReportNavigatorDefinition("Sales", "Sales Return Audit Report", "SalesReturnAuditReport", isReturnReport: true),
             new ReportNavigatorDefinition("Sales", "Sales Profit", "SalesProfit"),
             new ReportNavigatorDefinition("Sales", "Salesman Incentive Report", "SalesmanIncentiveReport"),
+            new ReportNavigatorDefinition("Sales", "Salesman Stock Report", "SalesmanStockReport"),
             new ReportNavigatorDefinition("Sales", "Sales Hold Report", "SalesHoldReport"),
             new ReportNavigatorDefinition("Sales", "Daily Sales", "DSales"),
             new ReportNavigatorDefinition("Sales", "Counter Report", "CounterReport"),
@@ -95,6 +96,7 @@ namespace PosBranch_Win
             new ReportNavigatorDefinition("Sales", "Date-wise Sales Return Report", "DatewiseSalesReturnReport", isReturnReport: true),
             new ReportNavigatorDefinition("Sales", "Date-wise Profit Report", "DatewiseProfitReport"),
             new ReportNavigatorDefinition("Sales", "Date-wise Customer Payment Report", "DatewiseCustomerPaymentReport"),
+            new ReportNavigatorDefinition("Sales", "Sales Quotations Register", "SalesQuotationRegister"),
             new ReportNavigatorDefinition("Purchase", "Purchase Details", "Purchase Details"),
             new ReportNavigatorDefinition("Purchase", "Purchase Audit Report", "PurchaseAuditReport"),
             new ReportNavigatorDefinition("Purchase", "Purchase Return Report", "PurchaseReturnReport", "PurchaseReturn", isReturnReport: true),
@@ -164,6 +166,7 @@ namespace PosBranch_Win
         {
             InitializeComponent();
             AddPrintReportsGroup();
+            AddSalesQuotationRibbonTool();
 
             // Ensure "SEARCH" button exists in Home ribbon
             EnsureSearchRibbonButton();
@@ -176,6 +179,7 @@ namespace PosBranch_Win
 
             // Ensure Purchase, Stock Adjustment, Purchase Return, Sales Return, Payment, Receipt buttons exist in Home ribbon
             EnsureHomeTransactionRibbonButtons();
+            EnsureSalesmanMasterButton();
 
             // Ribbon tools are now serialized in the designer (Home.Designer.cs)
 
@@ -1250,6 +1254,12 @@ namespace PosBranch_Win
         public void OpenFormInTabSafe(Form formToOpen, string tabName) =>
             OpenOrActivateFormTab(formToOpen, tabName);
 
+        public void OpenSalesInvoiceFromQuotation(int quotationId)
+        {
+            var form = OpenOrActivateFormTab(new Transaction.frmSalesInvoice(), "Sales Invoice", "Sales") as Transaction.frmSalesInvoice;
+            form?.LoadFromQuotation(quotationId);
+        }
+
         internal void OpenDashboardPurchaseDetails(ExecutiveKpiModel dashboard)
         {
             const string reportKey = "Purchase Details";
@@ -1800,6 +1810,7 @@ namespace PosBranch_Win
 
             // Ensure Purchase, Stock Adjustment, Purchase Return, Sales Return, Payment, Receipt buttons exist in Home ribbon
             EnsureHomeTransactionRibbonButtons();
+            EnsureSalesmanMasterButton();
 
             // Apply active persistent language to Home and all controls
             ApplyLanguageToAllForms();
@@ -1810,6 +1821,22 @@ namespace PosBranch_Win
         /// Scans ALL tabs and groups to find the one that contains UnitMaster/Users/Paymode.
         /// Safe to call multiple times — never creates duplicates.
         /// </summary>
+        private void EnsureSalesmanMasterButton()
+        {
+            var group = ultraToolbarsManager1.Ribbon.Tabs["ribbon1"].Groups["ItemMasterGroup"];
+            foreach (var entry in new[] { new { Key = "SalesmanMaster", Caption = "Salesman Master" },
+                new { Key = "SalesmanStockReport", Caption = "Salesman Stock Report" } })
+            {
+                if (!ultraToolbarsManager1.Tools.Exists(entry.Key))
+                {
+                    var tool = new Infragistics.Win.UltraWinToolbars.ButtonTool(entry.Key);
+                    tool.SharedProps.Caption = entry.Caption;
+                    ultraToolbarsManager1.Tools.Add(tool);
+                }
+                if (!group.Tools.Exists(entry.Key)) group.Tools.AddTool(entry.Key);
+            }
+        }
+
         private void EnsureItemTypeRibbonButton()
         {
             try
@@ -3489,6 +3516,7 @@ namespace PosBranch_Win
             if (tk == "Sales") return "sales";
             if (tk == "Purchase") return "purchase";
             if (tk == "Purchase Order" || tk == "PurchaseOrder") return "purchaseorder";
+            if (tk == "SalesQuotation" || tk == "Sales Quotation") return "quotation";
             if (tk == "CustomerOutstandingReport") return "customeroutstanding";
             if (tk == "CustomerReceiptReport") return "customerreceiptreport";
             if (tk == "CustomerLedgerReport") return "customerledger";
@@ -3513,6 +3541,12 @@ namespace PosBranch_Win
             if (tk == "CounterReport") return "counterreport";
             if (tk == "SalesProfit") return "salesprofit";
             if (tk == "SalesmanIncentiveReport") return "salesmanincentive";
+            if (string.Equals(tk, "SalesmanStockReport", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(tk, "Salesman Stock Report", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(tk, nameof(Master.frmSalesmanStockReport), StringComparison.OrdinalIgnoreCase)) return "salesreport";
+            if (string.Equals(tk, "SalesmanMaster", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(tk, "Salesman Master", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(tk, nameof(Master.frmSalesmanMaster), StringComparison.OrdinalIgnoreCase)) return "users";
             if (tk == "SalesHoldReport" || tk == "Tool_SalesHoldReport") return "salesreport";
             if (tk == "ReOrder") return "smartreorder";
             return tk;
@@ -3565,8 +3599,49 @@ namespace PosBranch_Win
             group.Tools.AddTool(tool.Key);
         }
 
+        private void AddSalesQuotationRibbonTool()
+        {
+            const string key = "SalesQuotation";
+            if (!ultraToolbarsManager1.Tools.Exists(key))
+            {
+                var tool = new Infragistics.Win.UltraWinToolbars.ButtonTool(key);
+                tool.SharedProps.Caption = "Sales Quotation";
+                tool.SharedProps.ToolTipText = "Create, manage, and convert Sales Quotations / Estimates";
+                ultraToolbarsManager1.Tools.Add(tool);
+            }
+
+            // Add only to Customer -> Transaction ribbon group (not Home)
+            var customerTab = ultraToolbarsManager1.Ribbon.Tabs
+                .Cast<Infragistics.Win.UltraWinToolbars.RibbonTab>()
+                .FirstOrDefault(t => string.Equals(t.Caption, "Customer", StringComparison.OrdinalIgnoreCase));
+            if (customerTab == null || customerTab.Groups.Count == 0) return;
+
+            var txGroup = customerTab.Groups
+                .Cast<Infragistics.Win.UltraWinToolbars.RibbonGroup>()
+                .FirstOrDefault(g => string.Equals(g.Caption, "Transaction", StringComparison.OrdinalIgnoreCase))
+                ?? customerTab.Groups[0];
+
+            if (!txGroup.Tools.Exists(key))
+            {
+                var instance = txGroup.Tools.AddTool(key);
+                instance.InstanceProps.MinimumSizeOnRibbon = Infragistics.Win.UltraWinToolbars.RibbonToolSize.Large;
+                instance.InstanceProps.PreferredSizeOnRibbon = Infragistics.Win.UltraWinToolbars.RibbonToolSize.Large;
+            }
+        }
+
         private void ultraToolbarsManager1_ToolClick_1(object sender, Infragistics.Win.UltraWinToolbars.ToolClickEventArgs e)
         {
+            if (e.Tool.Key == "SalesmanStockReport")
+            {
+                OpenFormInTabSafe(new Master.frmSalesmanStockReport(), "Salesman Stock Report");
+                return;
+            }
+            if (e.Tool.Key == "SalesmanMaster")
+            {
+                OpenFormInTabSafe(new Master.frmSalesmanMaster(), "Salesman Master");
+                return;
+            }
+
             string toolKey = e.Tool.Key?.Trim();
 
             // Debug the clicked tool key
@@ -4353,6 +4428,22 @@ namespace PosBranch_Win
             {
                 frmPurchaseOrder purchaseOrder = new frmPurchaseOrder();
                 OpenFormInTabSafe(purchaseOrder, "Purchase Order");
+            }
+            if (e.Tool.Key == "SalesQuotation")
+            {
+                Transaction.FrmSalesQuotation quotation = new Transaction.FrmSalesQuotation();
+                OpenFormInTabSafe(quotation, "Sales Quotation");
+            }
+            if (e.Tool.Key == "SalesQuotationRegister")
+            {
+                using (var dlg = new DialogBox.FrmQuotationListDialog(false))
+                {
+                    if (dlg.ShowDialog() == DialogResult.OK && dlg.SelectedQuotationId > 0)
+                    {
+                        var quotation = new Transaction.FrmSalesQuotation(dlg.SelectedQuotationId);
+                        OpenFormInTabSafe(quotation, "Sales Quotation");
+                    }
+                }
             }
             if (e.Tool.Key == "Purchase R/n" || e.Tool.Key == "Purchase Return" || e.Tool.Key == "purchasereturn")
             {
@@ -7374,6 +7465,7 @@ namespace PosBranch_Win
                     keyToExecute == "SalesmanwiseSalesSummaryReport" ||
                     keyToExecute == "ItemwiseSalesSummaryReport" ||
                     keyToExecute == "SalesmanIncentiveReport" ||
+                    keyToExecute == "SalesmanStockReport" ||
                     keyToExecute == "SalesHoldReport" ||
                     keyToExecute == "CounterReport" ||
                     keyToExecute == "ShiftReconciliationReport" ||
@@ -7583,6 +7675,8 @@ namespace PosBranch_Win
                     return (teal, null, "Review profit on sales");
                 case "SalesmanIncentiveReport":
                     return (teal, null, "Review salesperson incentives");
+                case "SalesmanStockReport":
+                    return (teal, null, "Review assigned stock and earnings");
                 case "SalesHoldReport":
                     return (amber, dashboard == null ? null : Money(dashboard.HoldBillsValue),
                         dashboard == null ? "Review sales bills on hold" : $"{dashboard.HoldBillsCount:N0} bills on hold");

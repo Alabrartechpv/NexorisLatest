@@ -438,6 +438,7 @@ namespace Repository.TransactionRepository
             {
                 try
                 {
+                SalesmanRepository.Lock(DataConnection, trans);
                     // Emergency fix: validate and set default Unit values if needed
                     for (int i = 0; i < dgvInvoice.Rows.Count; i++)
                     {
@@ -961,6 +962,8 @@ namespace Repository.TransactionRepository
                         System.Diagnostics.Debug.WriteLine($"[SalesReturnRepository.SaveSalesReturn] SyncQueue error: {syncEx.Message}");
                     }
 
+                    SalesmanRepository.PostDocument(DataConnection, trans, "RETURN", sr.SReturnNo, dgvInvoice);
+
                     trans.Commit();
                     return $"Sales return saved successfully! #{sr.SReturnNo}";
                 }
@@ -994,6 +997,7 @@ namespace Repository.TransactionRepository
             {
                 try
                 {
+                SalesmanRepository.Lock(DataConnection, trans);
                     // Emergency fix: validate and set default Unit values if needed
                     for (int i = 0; i < dgvInvoice.Rows.Count; i++)
                     {
@@ -1631,6 +1635,8 @@ namespace Repository.TransactionRepository
                         System.Diagnostics.Debug.WriteLine($"[SalesReturnRepository.UpdateSalesReturn] SyncQueue error: {syncEx.Message}");
                     }
 
+                    SalesmanRepository.PostDocument(DataConnection, trans, "RETURN", sr.SReturnNo, dgvInvoice);
+
                     trans.Commit();
                     return "Sales return updated successfully!";
                 }
@@ -2108,6 +2114,7 @@ namespace Repository.TransactionRepository
             {
                 try
                 {
+                SalesmanRepository.Lock(DataConnection, trans);
                     bool masterUpdated = false;
                     bool detailsUpdated = false;
                     bool voucherUpdated = false;
@@ -2295,6 +2302,7 @@ namespace Repository.TransactionRepository
 
                     if (success)
                     {
+                        SalesmanRepository.PostDocument(DataConnection, trans, "RETURN", sReturnNo, deleted: true);
                         trans.Commit();
                         System.Diagnostics.Debug.WriteLine($"Transaction committed: SalesReturn #{sReturnNo} deleted successfully");
                         return "Sales return deleted successfully!";

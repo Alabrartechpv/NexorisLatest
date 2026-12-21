@@ -2009,7 +2009,8 @@ namespace PosBranch_Win.DialogBox
 
         private bool IsSalesInvoiceDialog()
         {
-            return string.Equals(FormName, "frmSalesInvoice", StringComparison.OrdinalIgnoreCase);
+            return string.Equals(FormName, "frmSalesInvoice", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(FormName, "FrmSalesQuotation", StringComparison.OrdinalIgnoreCase);
         }
 
         private bool IsPurchaseDialog()
@@ -2916,7 +2917,7 @@ namespace PosBranch_Win.DialogBox
                 // Log to debug
                 System.Diagnostics.Debug.WriteLine($"Enter key pressed in frmdialForItemMaster. FormName: {FormName}");
 
-                if (FormName == "frmSalesReturn" || FormName == "frmSalesInvoice")
+                if (FormName == "frmSalesReturn" || FormName == "frmSalesInvoice" || FormName == "FrmSalesQuotation")
                 {
                     SendItemToSalesReturn();
                 }
@@ -2976,7 +2977,7 @@ namespace PosBranch_Win.DialogBox
                         SendItemToStockTransfer();
                         return true;
                     }
-                    else if (FormName == "frmSalesReturn" || FormName == "frmSalesInvoice")
+                    else if (FormName == "frmSalesReturn" || FormName == "frmSalesInvoice" || FormName == "FrmSalesQuotation")
                     {
                         SendItemToSalesReturn();
                         return true;
@@ -3018,7 +3019,7 @@ namespace PosBranch_Win.DialogBox
                 CaptureSelectedItemData();
 
                 // Process based on form type
-                if (FormName == "frmSalesReturn" || FormName == "frmSalesInvoice")
+                if (FormName == "frmSalesReturn" || FormName == "frmSalesInvoice" || FormName == "FrmSalesQuotation")
                 {
                     // Send the item to sales return or sales invoice form
                     SendItemToSalesReturn();
@@ -3216,6 +3217,21 @@ namespace PosBranch_Win.DialogBox
                         else if (FormName == "frmSalesInvoice")
                         {
                             frmSalesInvoice parentForm = this.Owner as frmSalesInvoice;
+                            if (parentForm != null)
+                            {
+                                string itemId = row.Cells["ItemId"].Value?.ToString() ?? "";
+                                string itemName = row.Cells["Description"].Value?.ToString() ?? "";
+                                string barcode = row.Cells["BarCode"].Value?.ToString() ?? "";
+                                string unit = row.Cells["Unit"].Value?.ToString() ?? "";
+                                decimal unitPrice = GetSelectedUnitPrice(row);
+
+                                parentForm.AddItemToGrid(itemId, itemName, barcode, unit, unitPrice, 1, unitPrice);
+                                itemAdded = true;
+                            }
+                        }
+                        else if (FormName == "FrmSalesQuotation")
+                        {
+                            FrmSalesQuotation parentForm = this.Owner as FrmSalesQuotation;
                             if (parentForm != null)
                             {
                                 string itemId = row.Cells["ItemId"].Value?.ToString() ?? "";
@@ -4889,7 +4905,7 @@ namespace PosBranch_Win.DialogBox
                     {
                         SendItemToStockTransfer();
                     }
-                    else if (FormName == "frmSalesReturn" || FormName == "frmSalesInvoice")
+                    else if (FormName == "frmSalesReturn" || FormName == "frmSalesInvoice" || FormName == "FrmSalesQuotation")
                     {
                         SendItemToSalesReturn();
                     }

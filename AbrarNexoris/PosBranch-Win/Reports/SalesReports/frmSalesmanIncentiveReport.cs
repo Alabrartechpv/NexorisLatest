@@ -184,6 +184,17 @@ namespace PosBranch_Win.Reports.SalesReports
             StyleClassicButton(btnPreviewReport);
             StyleClassicButton(btnExportGrid);
             StyleClassicButton(btnHideSelection);
+            var allocated = new Infragistics.Win.Misc.UltraButton
+            {
+                Text = "Assigned Stock & Earnings",
+                Location = new Point(btnExportGrid.Right + 8, btnExportGrid.Top),
+                Size = new Size(170, btnExportGrid.Height)
+            };
+            StyleClassicButton(allocated);
+            allocated.Click += (sender, args) => Application.OpenForms.OfType<Home>().FirstOrDefault()?
+                .OpenFormInTabSafe(new Master.frmSalesmanStockReport(), "Salesman Stock Report");
+            pnlToolbar.ClientArea.Controls.Add(allocated);
+
 
             StylePickerButton(btnLookupSalesman);
             StylePickerButton(btnLookupUser);

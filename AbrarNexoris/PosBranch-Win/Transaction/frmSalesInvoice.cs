@@ -53,6 +53,7 @@ namespace PosBranch_Win.Transaction
 
         // Add this private field at the class level - after other private fields
         private bool isItemDialogOpen = false;
+        private int _loadedQuotationId = 0;
         private System.Windows.Forms.Timer dialogTimer = new System.Windows.Forms.Timer();
         private bool canOpenDialog = true;
         private DateTime lastDialogCloseTime = DateTime.Now;
@@ -330,6 +331,7 @@ namespace PosBranch_Win.Transaction
         public frmSalesInvoice()
         {
             InitializeComponent();
+            SalesmanStockSource.Attach(ultraGrid1);
             InitializeCostDisplayFeatures();
 
             // Initialize the timer for dialog control
@@ -434,6 +436,76 @@ namespace PosBranch_Win.Transaction
         public void LoadBill(long billNo)
         {
             SalesList_OnSalesSelected(billNo, "", 0);
+        }
+
+        public void LoadFromQuotation(int quotationId)
+        {
+            if (quotationId <= 0) return;
+            try
+            {
+                var repo = new Repository.TransactionRepository.SalesQuotationRepository();
+                var data = repo.GetById(quotationId);
+                if (data?.Master == null || data.Master.QuotationId <= 0)
+                {
+                    MessageBox.Show("Quotation not found.", "Load Quotation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                if (string.Equals(data.Master.Status, "Converted", StringComparison.OrdinalIgnoreCase))
+                {
+                    MessageBox.Show($"Quotation {data.Master.QuotationNo} is already converted to Bill #{data.Master.ConvertedBillNo}.", "Already Converted", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                if (string.Equals(data.Master.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
+                {
+                    MessageBox.Show($"Quotation {data.Master.QuotationNo} is Cancelled. Reopen it in Sales Quotation first before converting.", "Cancelled Quotation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                string effStatus = string.IsNullOrWhiteSpace(data.Master.EffectiveStatus) ? data.Master.Status : data.Master.EffectiveStatus;
+                if (string.Equals(effStatus, "Expired", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (MessageBox.Show($"Quotation {data.Master.QuotationNo} expired on {data.Master.ValidUntilDate:dd-MMM-yyyy}. Do you still want to load it?", "Expired Quotation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                        return;
+                }
+
+                this.Clear();
+                _loadedQuotationId = quotationId;
+
+                if (!string.IsNullOrWhiteSpace(data.Master.CustomerName))
+                {
+                    txtCustomer.Text = data.Master.CustomerName;
+                    lblledger.Text = data.Master.CustomerId.ToString();
+                }
+
+                if (!string.IsNullOrWhiteSpace(data.Master.Paymode) && cmbPaymt != null)
+                {
+                    int pmId = GetPaymentModeIdByName(data.Master.Paymode, DEFAULT_PAYMENT_MODE_ID);
+                    if (pmId > 0) cmbPaymt.Value = pmId;
+                }
+
+                foreach (var d in data.Details)
+                {
+                    int qtyInt = Math.Max(1, (int)Math.Round(d.Qty));
+                    AddItemToGrid(
+                        d.ItemId.ToString(),
+                        d.ItemName,
+                        d.Barcode,
+                        d.UnitName,
+                        d.Rate,
+                        qtyInt,
+                        d.Rate,
+                        (float)(d.Packing > 0 ? d.Packing : 1m));
+                }
+
+                if (data.Master.DiscountAmt > 0)
+                    txtDisc.Text = data.Master.DiscountAmt.ToString("0.00");
+
+                MessageBox.Show($"Loaded Quotation {data.Master.QuotationNo} ({data.Details.Count} items). Press Save/Space when ready to bill.", "Quotation Loaded", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error loading quotation: {ex.Message}", "Load Quotation", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void frmSalesInvoice_FormClosed(object sender, FormClosedEventArgs e)
@@ -910,6 +982,15 @@ namespace PosBranch_Win.Transaction
                     MessageBox.Show("Please add items to the invoice before processing payment.", "No Items", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
+            else if (e.Control && e.KeyCode == Keys.Q)
+            {
+                using (var dlg = new PosBranch_Win.DialogBox.FrmQuotationListDialog(openOnly: true))
+                {
+                    if (dlg.ShowDialog(this) == DialogResult.OK && dlg.SelectedQuotationId > 0)
+                        LoadFromQuotation(dlg.SelectedQuotationId);
+                }
+                e.Handled = true;
+            }
             else if (e.Control && e.KeyCode == Keys.F10)
             {
                 this.HoldBill();
@@ -1119,7 +1200,7 @@ namespace PosBranch_Win.Transaction
                     sales.LedgerID = 0;
                     lblledger.Text = "0";
                 }
-                txtSalesPerson.Text = DataBase.UserName ?? "";
+                ResetSalesPerson();
 
                 // Initialize grid and UI
                 SubTotal = 0;
@@ -3347,7 +3428,7 @@ namespace PosBranch_Win.Transaction
             sales.BillDate = currentDate;
             sales.CustomerName = txtCustomer.Text;
             sales.UserId = ParseInt(DataBase.UserId, 1);
-            sales.EmpID = ParseInt(DataBase.UserId, 1);
+            sales.EmpID = selectedSalesmanUserId ?? ParseInt(DataBase.UserId, 1);
             sales._Operation = OPERATION_CREATE;
 
             // Get default state from database
@@ -3554,7 +3635,7 @@ namespace PosBranch_Win.Transaction
             sales.BillDate = currentDate;
             sales.CustomerName = txtCustomer.Text;
             sales.UserId = ParseInt(DataBase.UserId, 1);
-            sales.EmpID = ParseInt(DataBase.UserId, 1);
+            sales.EmpID = selectedSalesmanUserId ?? ParseInt(DataBase.UserId, 1);
             sales._Operation = isUpdate ? OPERATION_UPDATE : OPERATION_CREATE;
 
             // Get default state from database
@@ -3701,6 +3782,26 @@ namespace PosBranch_Win.Transaction
                 string.Equals(oldMaster.Status, STATUS_HOLD, StringComparison.OrdinalIgnoreCase);
         }
 
+        private void MarkLoadedQuotationConverted(long billNo)
+        {
+            if (_loadedQuotationId <= 0 || billNo <= 0) return;
+            int convertedQuotationId = _loadedQuotationId;
+            try
+            {
+                new Repository.TransactionRepository.SalesQuotationRepository().MarkAsConverted(convertedQuotationId, billNo);
+                foreach (Form openForm in Application.OpenForms)
+                {
+                    if (openForm is FrmSalesQuotation sq && sq.CurrentQuotationId == convertedQuotationId)
+                        sq.LoadQuotation(convertedQuotationId);
+                }
+            }
+            catch (Exception qEx)
+            {
+                System.Diagnostics.Debug.WriteLine($"Error marking quotation converted: {qEx.Message}");
+            }
+            _loadedQuotationId = 0;
+        }
+
         private void HandleSaveResult(
             bool isUpdate,
             string message,
@@ -3725,6 +3826,8 @@ namespace PosBranch_Win.Transaction
                     sales,
                     updateActivityDetails ?? $"Sales invoice #{loggedBillNo} {actionText}.",
                     isUpdate && !string.IsNullOrWhiteSpace(updateActivityDetails));
+
+                MarkLoadedQuotationConverted(loggedBillNo);
 
                 if (isUpdate && (wasHoldBill || isEditingHoldBill) && !completedHeldBill)
                 {
@@ -3834,6 +3937,15 @@ namespace PosBranch_Win.Transaction
         private DataGridView ConvertUltraGridToDataGridView(UltraGrid ultraGrid)
         {
             DataGridView grid = operations.ConvertDataTableToDataGridView(ultraGrid.DataSource as DataTable);
+            if (ultraGrid.DataSource is DataTable source && source.Columns.Contains(SalesmanStockSource.Column))
+            {
+                grid.Columns.Add(SalesmanStockSource.Column, SalesmanStockSource.Column);
+                for (int index = 0; index < grid.Rows.Count; index++)
+                {
+                    grid.Rows[index].Cells[SalesmanStockSource.Column].Value = source.Rows[index][SalesmanStockSource.Column];
+                    grid.Rows[index].Cells["SlNO"].Value = index + 1;
+                }
+            }
             AddSalesActivityGridCells(grid);
             return grid;
         }
@@ -3920,7 +4032,7 @@ namespace PosBranch_Win.Transaction
                 sales.BillDate = GetValidSqlDateTime(DateTime.Now);
                 sales.CustomerName = txtCustomer.Text;
                 sales.UserId = ParseInt(DataBase.UserId, 1);
-                sales.EmpID = ParseInt(DataBase.UserId, 1);
+                sales.EmpID = selectedSalesmanUserId ?? ParseInt(DataBase.UserId, 1);
 
                 // Get default state from database
                 LoadDefaultState();
@@ -4166,6 +4278,7 @@ namespace PosBranch_Win.Transaction
                 isEditingHoldBill = false;
                 editingHoldBillNo = 0;
                 isSalesListEditMode = false;
+                _loadedQuotationId = 0;
 
                 // Reset bill number and hide it
                 lblBillNo.Text = "Billno";
@@ -4241,9 +4354,61 @@ namespace PosBranch_Win.Transaction
             }
         }
 
+        private int selectedSalesmanId;
+        private int? selectedSalesmanUserId;
+        private HashSet<long> salesmanItems = new HashSet<long>();
+
         private void ResetSalesPerson()
         {
+            selectedSalesmanId = 0;
+            selectedSalesmanUserId = null;
+            salesmanItems.Clear();
             txtSalesPerson.Text = DataBase.UserName;
+            using (var repository = new SalesmanRepository())
+            {
+                DataTable people = repository.GetSalesmen();
+                if (people.Columns.Count == 0) return;
+                DataRow[] linked = people.Select($"IsActive = true AND UserId = {SessionContext.UserId}");
+                if (linked.Length == 1) ApplySalesmanProfile(linked[0], false);
+            }
+        }
+
+        private void ApplySalesmanProfile(DataRow row, bool assignExistingLines)
+        {
+            selectedSalesmanId = Convert.ToInt32(row["SalesmanId"]);
+            selectedSalesmanUserId = row.IsNull("UserId") ? (int?)null : Convert.ToInt32(row["UserId"]);
+            txtSalesPerson.Text = Convert.ToString(row["SalesmanName"]);
+            using (var repository = new SalesmanRepository())
+                salesmanItems = repository.AssignedItems(selectedSalesmanId);
+            if (assignExistingLines && ultraGrid1.DataSource is DataTable table && table.Columns.Contains(SalesmanStockSource.Column))
+            {
+                foreach (DataRow line in table.Rows)
+                    if (line.IsNull(SalesmanStockSource.Column))
+                        line[SalesmanStockSource.Column] = salesmanItems.Contains(Convert.ToInt64(line["ItemId"])) ? selectedSalesmanId : 0;
+            }
+        }
+
+        private bool SelectSalesmanProfile()
+        {
+            using (var repository = new SalesmanRepository())
+            {
+                DataTable people = repository.GetSalesmen();
+                if (people.Columns.Count == 0 || people.Rows.Count == 0) return false;
+                using (var dialog = new Form { Text = "Select Salesman", Width = 430, Height = 380, StartPosition = FormStartPosition.CenterParent })
+                using (var list = new ListBox { Dock = DockStyle.Fill, DisplayMember = "SalesmanName" })
+                {
+                    var activePeople = new DataView(people) { RowFilter = "IsActive = true" };
+                    list.DataSource = activePeople;
+                    var choose = new Button { Text = "Select", Dock = DockStyle.Bottom, DialogResult = DialogResult.OK };
+                    dialog.Controls.Add(list);
+                    dialog.Controls.Add(choose);
+                    dialog.AcceptButton = choose;
+                    list.DoubleClick += (sender, args) => dialog.DialogResult = DialogResult.OK;
+                    if (dialog.ShowDialog(this) == DialogResult.OK && list.SelectedItem is DataRowView selected)
+                        ApplySalesmanProfile(selected.Row, true);
+                    return true;
+                }
+            }
         }
 
         private void ResetPriceLevel()
@@ -4785,6 +4950,7 @@ namespace PosBranch_Win.Transaction
 
         public void GetMyBill(SalesMaster master)
         {
+            selectedSalesmanUserId = master.EmpID > 0 ? (int?)master.EmpID : null;
             // Store all important properties from the master bill
             sales.BillNo = master.BillNo;
             sales.VoucherID = master.VoucherID;
@@ -5238,6 +5404,8 @@ namespace PosBranch_Win.Transaction
                     DataRow newRow = dt.NewRow();
                     newRow["SlNO"] = dt.Rows.Count + 1;
                     newRow["ItemId"] = itemId;
+                    if (dt.Columns.Contains(SalesmanStockSource.Column) && selectedSalesmanId > 0 && salesmanItems.Contains(Convert.ToInt64(itemId)))
+                        newRow[SalesmanStockSource.Column] = selectedSalesmanId;
                     newRow["BarCode"] = barcode;
                     newRow["ItemName"] = itemName;
                     newRow["Unit"] = unit;
@@ -5617,6 +5785,9 @@ namespace PosBranch_Win.Transaction
                     dt.Rows.Add(newRow);
                 }
 
+                if (details.Length > 0)
+                    SalesmanStockSource.Restore(ultraGrid1, "SALE", details[0].BillNo);
+
                 ApplyItemStatusesToSalesGrid();
 
                 // Calculate totals
@@ -5790,6 +5961,7 @@ namespace PosBranch_Win.Transaction
                             sales,
                             updateActivityDetails ?? $"Sales invoice #{savedBillNoForLog} processed.",
                             !string.IsNullOrWhiteSpace(updateActivityDetails));
+                        MarkLoadedQuotationConverted(savedBillNoForLog);
 
                         // SPLIT PAYMENT: Save payment details if provided
                         if (paymentResult.PaymentDetails != null && paymentResult.PaymentDetails.Count > 0)
@@ -6002,6 +6174,20 @@ namespace PosBranch_Win.Transaction
 
                 if (message.Contains("success"))
                 {
+                    try
+                    {
+                        new Repository.TransactionRepository.SalesQuotationRepository().UnconvertByBillNo(billNo);
+                        foreach (Form openForm in Application.OpenForms)
+                        {
+                            if (openForm is FrmSalesQuotation sq && sq.CurrentQuotationId > 0)
+                                sq.LoadQuotation(sq.CurrentQuotationId);
+                        }
+                    }
+                    catch (Exception qEx)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Error reverting quotation on invoice delete: {qEx.Message}");
+                    }
+
                     SaveSalesActivityLog(
                         "DELETE",
                         billNo,
@@ -7076,6 +7262,7 @@ namespace PosBranch_Win.Transaction
                 // Create a DataTable to hold the grid data
                 DataTable dt = new DataTable();
                 dt.Columns.Add("SlNO", typeof(int));
+                dt.Columns.Add(SalesmanStockSource.Column, typeof(int));
                 dt.Columns.Add("ItemId", typeof(int));
                 dt.Columns.Add("BarCode", typeof(string));
                 dt.Columns.Add("DescriptionId", typeof(int));
@@ -7440,6 +7627,7 @@ namespace PosBranch_Win.Transaction
 
                 // Update the sales invoice form with bill information
                 SalesMaster sm = sale.ListSales.First(); // Just use the first record
+                selectedSalesmanUserId = sm.EmpID > 0 ? (int?)sm.EmpID : null;
                 txtNetTotal.Text = sm.NetAmount.ToString();
                 txtSubtotal.Text = sm.SubTotal.ToString();
                 txtCustomer.Text = sm.CustomerName.ToString();
@@ -8237,7 +8425,7 @@ namespace PosBranch_Win.Transaction
         }
         private void ShowSalesPersonDialog()
         {
-            bool isAdmin = string.Equals(SessionContext.UserLevel, "Administrator", StringComparison.OrdinalIgnoreCase);
+            bool isAdmin = SessionContext.IsAdmin;
             if (!isAdmin)
             {
                 return; // Only administrators can change the salesperson
@@ -8250,6 +8438,7 @@ namespace PosBranch_Win.Transaction
                 canOpenDialog = false;
                 try
                 {
+                    if (SelectSalesmanProfile()) return;
                     using (frmSalesPersonDial salesperson = new frmSalesPersonDial())
                     {
                         salesperson.OnSalesPersonSelected += (name) =>

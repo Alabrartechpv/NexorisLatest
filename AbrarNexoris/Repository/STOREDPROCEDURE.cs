@@ -153,6 +153,7 @@ namespace Repository
         public const string POS_ActivityReportDetails = "dbo.POS_ActivityReportDetails";
         public const string POS_SetActivityContext = "dbo.POS_SetActivityContext";
         public static string _POS_CashInOutReport = "_POS_CashInOutReport";
+        public const string POS_SalesQuotation = "dbo.POS_SalesQuotation";
 
         #endregion
 

@@ -1,4 +1,4 @@
-using Infragistics.Win;
+ï»¿using Infragistics.Win;
 using Infragistics.Win.UltraWinGrid;
 using ModelClass;
 using PosBranch_Win.Accounts;
@@ -113,7 +113,7 @@ namespace PosBranch_Win.DialogBox
             }
         }
 
-        /// <summary>Reloads customer data — called after a customer is saved or updated.</summary>
+        /// <summary>Reloads customer data ï¿½ called after a customer is saved or updated.</summary>
         public void RefreshData() => LoadCustomerData();
 
         // Helper to convert List to DataTable
@@ -273,6 +273,11 @@ namespace PosBranch_Win.DialogBox
                             {
                                 frmSalesInvoice salesInvoice = (frmSalesInvoice)parentForm;
                                 salesInvoice.SetCustomerInfo(name, ledgerId);
+                            }
+                            // Handle FrmSalesQuotation
+                            else if (parentForm is FrmSalesQuotation quotationForm && string.Equals(frmName, "FrmSalesQuotation", StringComparison.OrdinalIgnoreCase))
+                            {
+                                quotationForm.SetCustomerInfo(name, ledgerId);
                             }
                             // Handle frmSalesReturn
                             else if (parentForm is frmSalesReturn && string.Equals(frmName, "frmSalesReturn", StringComparison.OrdinalIgnoreCase))
