@@ -12,6 +12,7 @@ OutputBaseFilename=Nexoris_POS_Setup
 Compression=lzma
 SolidCompression=yes
 SetupIconFile=PosBranch-Win\Resources\app_icon.ico
+UninstallDisplayIcon={app}\app_icon.ico
 PrivilegesRequired=admin
 CloseApplications=yes
 DisableWelcomePage=no
@@ -26,8 +27,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; Copy all compiled binaries and assets recursively from the build folder
-Source: "PosBranch-Win\bin\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Copy all compiled binaries and assets recursively from the build folder (excluding debug symbols and XML docs)
+Source: "PosBranch-Win\bin\Release\*"; DestDir: "{app}"; Excludes: "*.pdb,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Copy Crystal Report (.rpt) files — NOT output to bin\Release by the build, must be explicitly included
 Source: "CrsReports\SalesInvoicePrint.rpt"; DestDir: "{app}\Reports"; Flags: ignoreversion
 Source: "CrsReports\CrystalReportPurcase.rpt"; DestDir: "{app}\Reports"; Flags: ignoreversion
@@ -51,6 +52,25 @@ Filename: "{app}\NexorisPOS.exe"; Description: "{cm:LaunchProgram,Nexoris POS}";
 [Code]
 var
   DbConfigPage: TInputQueryWizardPage;
+
+// Check if .NET Framework 4.6.1 or later is installed (Release >= 394254)
+function IsDotNet461Installed: Boolean;
+var
+  ReleaseVal: Cardinal;
+begin
+  Result := RegQueryDWordValue(HKLM, 'SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full', 'Release', ReleaseVal) and
+            (ReleaseVal >= 394254);
+end;
+
+function InitializeSetup: Boolean;
+begin
+  Result := True;
+  if not IsDotNet461Installed then
+  begin
+    MsgBox('Microsoft .NET Framework 4.6.1 or later is required to run Nexoris POS. Please install .NET Framework 4.6.1 (or later) and run this setup again.', mbError, MB_OK);
+    Result := False;
+  end;
+end;
 
 // Check if SAP Crystal Reports 32-bit runtime is already installed on the computer
 function IsCRRuntimeInstalled: Boolean;
@@ -130,6 +150,37 @@ begin
   DbConfigPage.Values[1] := DbVal;
   DbConfigPage.Values[2] := UserVal;
   DbConfigPage.Values[3] := PassVal;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  ServerVal: string;
+  DbVal: string;
+  UserVal: string;
+  PassVal: string;
+begin
+  Result := True;
+  if CurPageID = DbConfigPage.ID then
+  begin
+    ServerVal := Trim(DbConfigPage.Values[0]);
+    DbVal := Trim(DbConfigPage.Values[1]);
+    UserVal := Trim(DbConfigPage.Values[2]);
+    PassVal := DbConfigPage.Values[3];
+
+    if (ServerVal = '') or (DbVal = '') or (UserVal = '') then
+    begin
+      MsgBox('Please enter SQL Server, Database Name, and Database User ID.', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+
+    if (Pos(';', ServerVal) > 0) or (Pos(';', DbVal) > 0) or (Pos(';', UserVal) > 0) or (Pos(';', PassVal) > 0) then
+    begin
+      MsgBox('Database connection fields cannot contain a semicolon (;).', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
