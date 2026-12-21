@@ -57,6 +57,7 @@ namespace PosBranch_Win.Reports.FinancialReports
         private Point headerDragStartPoint;
         private readonly System.Windows.Forms.ToolTip headerToolTip = new System.Windows.Forms.ToolTip();
         private ReportColumnFilterManager _filterManager;
+        private bool bindingData;
         private static readonly Cursor blackXCursor = CreateBlackXCursor();
         #endregion
 
@@ -89,6 +90,7 @@ namespace PosBranch_Win.Reports.FinancialReports
 
             grid.AfterColPosChanged += (s, e) =>
             {
+                if (bindingData) return;
                 RefreshFooter();
                 SaveLayout();
             };
@@ -143,6 +145,27 @@ namespace PosBranch_Win.Reports.FinancialReports
 
         internal void ClearFilters() => _filterManager?.ClearFilters();
 
+        internal void BindData(object data)
+        {
+            bindingData = true;
+            gridReport.BeginUpdate();
+            ultraPanelGridFooter.ClientArea.SuspendLayout();
+            try
+            {
+                gridReport.DataSource = data;
+            }
+            finally
+            {
+                try { gridReport.EndUpdate(); }
+                finally
+                {
+                    ultraPanelGridFooter.ClientArea.ResumeLayout();
+                    bindingData = false;
+                }
+            }
+            DataBound();
+        }
+
         internal void DataBound()
         {
             _filterManager?.UpdateHeaderFilterIcons();
@@ -151,9 +174,15 @@ namespace PosBranch_Win.Reports.FinancialReports
 
         private void RefreshFooter()
         {
-            CreateFooterCells();
-            UpdateFooterCellPositions();
-            UpdateFooterValues();
+            if (bindingData || ultraPanelGridFooter == null) return;
+            ultraPanelGridFooter.ClientArea.SuspendLayout();
+            try
+            {
+                CreateFooterCells();
+                UpdateFooterCellPositions();
+                UpdateFooterValues();
+            }
+            finally { ultraPanelGridFooter.ClientArea.ResumeLayout(); }
         }
 
         internal static void StyleClassicButton(Infragistics.Win.Misc.UltraButton button)
@@ -488,7 +517,7 @@ namespace PosBranch_Win.Reports.FinancialReports
 
         private void UpdateFooterCellPositions()
         {
-            if (gridReport == null || gridReport.DisplayLayout == null || gridReport.DisplayLayout.Bands.Count == 0 || _footerLabels.Count == 0 || ultraPanelGridFooter == null)
+            if (bindingData || gridReport == null || gridReport.DisplayLayout == null || gridReport.DisplayLayout.Bands.Count == 0 || _footerLabels.Count == 0 || ultraPanelGridFooter == null)
                 return;
 
             UltraGridBand band = gridReport.DisplayLayout.Bands[0];
@@ -526,18 +555,16 @@ namespace PosBranch_Win.Reports.FinancialReports
 
                 calculatedX += column.Width;
 
-                footerLabel.Left = left;
-                footerLabel.Width = width;
-                footerLabel.Top = 1;
-                footerLabel.Height = Math.Max(ultraPanelGridFooter.Height - 2, 20);
-                footerLabel.Visible = (left + width > 0 && left < ultraPanelGridFooter.Width);
-                footerLabel.Invalidate();
+                var bounds = new Rectangle(left, 1, width, Math.Max(ultraPanelGridFooter.Height - 2, 20));
+                if (footerLabel.Bounds != bounds) footerLabel.Bounds = bounds;
+                bool visible = left + width > 0 && left < ultraPanelGridFooter.Width;
+                footerLabel.Visible = visible;
             }
         }
 
         private void UpdateFooterValues()
         {
-            if (_footerLabels.Count == 0 || gridReport.DisplayLayout == null || gridReport.DisplayLayout.Bands.Count == 0)
+            if (bindingData || _footerLabels.Count == 0 || gridReport.DisplayLayout == null || gridReport.DisplayLayout.Bands.Count == 0)
                 return;
 
             List<UltraGridRow> visibleRows = GetVisibleDataRows().ToList();

@@ -1,4 +1,4 @@
-using Infragistics.Win.UltraWinGrid;
+﻿using Infragistics.Win.UltraWinGrid;
 using ModelClass;
 using ModelClass.Master;
 using ModelClass.TransactionModels;
@@ -330,7 +330,7 @@ namespace PosBranch_Win.Transaction
         public frmSalesInvoice()
         {
             InitializeComponent();
-            SalesmanStockSource.Attach(ultraGrid1);
+            SalesmanStockSource.Attach(ultraGrid1, automatic: true);
             InitializeCostDisplayFeatures();
 
             // Initialize the timer for dialog control
@@ -4253,16 +4253,17 @@ namespace PosBranch_Win.Transaction
 
         private int selectedSalesmanId;
         private int? selectedSalesmanUserId;
-        private HashSet<long> salesmanItems = new HashSet<long>();
+        private Dictionary<long, int> assignedOwners = new Dictionary<long, int>();
 
         private void ResetSalesPerson()
         {
             selectedSalesmanId = 0;
             selectedSalesmanUserId = null;
-            salesmanItems.Clear();
+            assignedOwners.Clear();
             txtSalesPerson.Text = DataBase.UserName;
             using (var repository = new SalesmanRepository())
             {
+                assignedOwners = repository.AssignedOwners();
                 DataTable people = repository.GetSalesmen();
                 if (people.Columns.Count == 0) return;
                 DataRow[] linked = people.Select($"IsActive = true AND UserId = {SessionContext.UserId}");
@@ -4276,12 +4277,12 @@ namespace PosBranch_Win.Transaction
             selectedSalesmanUserId = row.IsNull("UserId") ? (int?)null : Convert.ToInt32(row["UserId"]);
             txtSalesPerson.Text = Convert.ToString(row["SalesmanName"]);
             using (var repository = new SalesmanRepository())
-                salesmanItems = repository.AssignedItems(selectedSalesmanId);
+                assignedOwners = repository.AssignedOwners();
             if (assignExistingLines && ultraGrid1.DataSource is DataTable table && table.Columns.Contains(SalesmanStockSource.Column))
             {
                 foreach (DataRow line in table.Rows)
                     if (line.IsNull(SalesmanStockSource.Column))
-                        line[SalesmanStockSource.Column] = salesmanItems.Contains(Convert.ToInt64(line["ItemId"])) ? selectedSalesmanId : 0;
+                        line[SalesmanStockSource.Column] = assignedOwners.TryGetValue(Convert.ToInt64(line["ItemId"]), out int owner) ? owner : 0;
             }
         }
 
@@ -5301,8 +5302,8 @@ namespace PosBranch_Win.Transaction
                     DataRow newRow = dt.NewRow();
                     newRow["SlNO"] = dt.Rows.Count + 1;
                     newRow["ItemId"] = itemId;
-                    if (dt.Columns.Contains(SalesmanStockSource.Column) && selectedSalesmanId > 0 && salesmanItems.Contains(Convert.ToInt64(itemId)))
-                        newRow[SalesmanStockSource.Column] = selectedSalesmanId;
+                    if (dt.Columns.Contains(SalesmanStockSource.Column))
+                        newRow[SalesmanStockSource.Column] = assignedOwners.TryGetValue(Convert.ToInt64(itemId), out int owner) ? owner : 0;
                     newRow["BarCode"] = barcode;
                     newRow["ItemName"] = itemName;
                     newRow["Unit"] = unit;
