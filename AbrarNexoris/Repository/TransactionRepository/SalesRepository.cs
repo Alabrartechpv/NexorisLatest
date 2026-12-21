@@ -1981,12 +1981,38 @@ namespace Repository.TransactionRepository
                                         saleType = "Cash";
                                     }
 
+                                    string resolvedStatus;
+                                    if (!string.IsNullOrWhiteSpace(status) &&
+                                        status.Trim().Equals("Hold", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        resolvedStatus = "Hold";
+                                    }
+                                    else if (ds.Tables[0].Columns.Contains("IsPaid") && row["IsPaid"] != DBNull.Value)
+                                    {
+                                        bool isPaid = Convert.ToBoolean(row["IsPaid"]);
+                                        resolvedStatus = isPaid ? "Complete" : "Pending";
+                                    }
+                                    else if (ds.Tables[0].Columns.Contains("Balance") && row["Balance"] != DBNull.Value)
+                                    {
+                                        decimal balance = Convert.ToDecimal(row["Balance"]);
+                                        resolvedStatus = balance <= 0m ? "Complete" : "Pending";
+                                    }
+                                    else if (!string.IsNullOrWhiteSpace(status))
+                                    {
+                                        resolvedStatus = status.Trim();
+                                    }
+                                    else
+                                    {
+                                        resolvedStatus = saleType.Equals("Credit", StringComparison.OrdinalIgnoreCase) ? "Pending" : "Complete";
+                                    }
+
                                     GetHoldBill bill = new GetHoldBill
                                     {
                                         BillNo = Convert.ToInt64(row["BillNo"]),
                                         CustomerName = row["CustomerName"] != DBNull.Value ? row["CustomerName"].ToString() : "Default Customer",
                                         NetAmount = row["NetAmount"] != DBNull.Value ? Convert.ToDouble(row["NetAmount"]) : 0,
                                         SaleType = saleType,
+                                        Status = resolvedStatus,
                                         CounterId = counterId,
                                         BillDate = billDate
                                     };

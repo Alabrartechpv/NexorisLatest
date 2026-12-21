@@ -141,6 +141,7 @@ namespace ModelClass
         public string CustomerName { get; set; }
         public double NetAmount { get; set; }
         public string SaleType { get; set; }
+        public string Status { get; set; }
         public int BranchId { get; set; }
         public int UserId { get; set; }
         public int CounterId { get; set; }

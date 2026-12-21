@@ -717,6 +717,7 @@ namespace PosBranch_Win.Transaction
             StyleUltraDateTimeEditor(dtpPurchaseDate);
 
             StyleUltraComboEditor(CmboVendor);
+            InitializeVendorBalanceIndicator();
             StyleUltraComboEditor(CmboPayment);
             StyleLegacyComboBox(CmboBranch);
             StyleUltraComboEditor(comboBox1);
@@ -6180,6 +6181,7 @@ namespace PosBranch_Win.Transaction
                     CmboVendor.SelectedIndex = -1;
                     CmboVendor.Text = string.Empty;
                 }
+                UpdateVendorBalanceDisplay();
 
                 SetBillAdjustmentControls(0m, 0m, false, false);
 
@@ -8994,12 +8996,98 @@ namespace PosBranch_Win.Transaction
             }
         }
 
+        private Label lblVendorBalance;
+
+        private void InitializeVendorBalanceIndicator()
+        {
+            if (CmboVendor == null || ultraPanel1 == null || lblVendorBalance != null) return;
+
+            int badgeWidth = 190;
+            int arrowWidth = 22;
+
+            lblVendorBalance = new Label
+            {
+                Name = "lblVendorBalance",
+                Location = new Point(CmboVendor.Right - badgeWidth - arrowWidth, CmboVendor.Top + 2),
+                Size = new Size(badgeWidth, Math.Max(CmboVendor.Height - 4, 17)),
+                Text = string.Empty,
+                TextAlign = ContentAlignment.MiddleRight,
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+                BackColor = Color.White,
+                ForeColor = Color.FromArgb(71, 85, 105),
+                BorderStyle = BorderStyle.None,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Visible = false
+            };
+            lblVendorBalance.Click += (s, e) => CmboVendor?.Focus();
+            ultraPanel1.ClientArea.Controls.Add(lblVendorBalance);
+            lblVendorBalance.BringToFront();
+        }
+
+        private void UpdateVendorBalanceDisplay()
+        {
+            try
+            {
+                if (lblVendorBalance == null || CmboVendor == null) return;
+
+                if (CmboVendor.Value == null || !int.TryParse(CmboVendor.Value.ToString(), out int ledgerId) || ledgerId <= 0)
+                {
+                    lblVendorBalance.Text = string.Empty;
+                    lblVendorBalance.Visible = false;
+                    return;
+                }
+
+                decimal balance = 0m;
+                try
+                {
+                    var ledgerRepo = new Repository.Accounts.LedgerRepository();
+                    var balances = ledgerRepo.GetLedgerBalances(SessionContext.CompanyId, GetBranchId(), SessionContext.FinYearId, DateTime.Now);
+                    if (balances != null && balances.TryGetValue(ledgerId, out decimal val))
+                    {
+                        balance = val;
+                    }
+                }
+                catch (Exception dbEx)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Error fetching vendor balance: {dbEx.Message}");
+                }
+
+                lblVendorBalance.BackColor = CmboVendor.Appearance.BackColor.IsEmpty || CmboVendor.Appearance.BackColor == Color.Transparent
+                    ? Color.White
+                    : CmboVendor.Appearance.BackColor;
+
+                if (balance < 0m)
+                {
+                    lblVendorBalance.Text = $"Payable: ₹ {Math.Abs(balance):N2} (Cr)";
+                    lblVendorBalance.ForeColor = Color.FromArgb(180, 28, 28);
+                }
+                else if (balance > 0m)
+                {
+                    lblVendorBalance.Text = $"Advance: ₹ {balance:N2} (Dr)";
+                    lblVendorBalance.ForeColor = Color.FromArgb(27, 94, 32);
+                }
+                else
+                {
+                    lblVendorBalance.Text = "Bal: ₹ 0.00";
+                    lblVendorBalance.ForeColor = Color.FromArgb(71, 85, 105);
+                }
+
+                lblVendorBalance.Visible = true;
+                lblVendorBalance.BringToFront();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Error updating vendor balance display: {ex.Message}");
+            }
+        }
+
         private void CmboVendor_ValueChanged(object sender, EventArgs e)
         {
             if (CmboVendor.Value != null)
             {
                 textBox1.Text = CmboVendor.Value.ToString();
             }
+            UpdateVendorBalanceDisplay();
         }
 
         // Add the TextChanged event handler for textBox1

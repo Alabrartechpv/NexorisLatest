@@ -96,6 +96,7 @@ namespace PosBranch_Win
             new ReportNavigatorDefinition("Sales", "Date-wise Sales Return Report", "DatewiseSalesReturnReport", isReturnReport: true),
             new ReportNavigatorDefinition("Sales", "Date-wise Profit Report", "DatewiseProfitReport"),
             new ReportNavigatorDefinition("Sales", "Date-wise Customer Payment Report", "DatewiseCustomerPaymentReport"),
+            new ReportNavigatorDefinition("Sales", "Sales Quotations Register", "SalesQuotationRegister"),
             new ReportNavigatorDefinition("Purchase", "Purchase Details", "Purchase Details"),
             new ReportNavigatorDefinition("Purchase", "Purchase Audit Report", "PurchaseAuditReport"),
             new ReportNavigatorDefinition("Purchase", "Purchase Return Report", "PurchaseReturnReport", "PurchaseReturn", isReturnReport: true),
@@ -165,6 +166,7 @@ namespace PosBranch_Win
         {
             InitializeComponent();
             AddPrintReportsGroup();
+            AddSalesQuotationRibbonTool();
 
             // Ensure "SEARCH" button exists in Home ribbon
             EnsureSearchRibbonButton();
@@ -1251,6 +1253,12 @@ namespace PosBranch_Win
         // Modified version with additional safety checks
         public void OpenFormInTabSafe(Form formToOpen, string tabName) =>
             OpenOrActivateFormTab(formToOpen, tabName);
+
+        public void OpenSalesInvoiceFromQuotation(int quotationId)
+        {
+            var form = OpenOrActivateFormTab(new Transaction.frmSalesInvoice(), "Sales Invoice", "Sales") as Transaction.frmSalesInvoice;
+            form?.LoadFromQuotation(quotationId);
+        }
 
         internal void OpenDashboardPurchaseDetails(ExecutiveKpiModel dashboard)
         {
@@ -3508,6 +3516,7 @@ namespace PosBranch_Win
             if (tk == "Sales") return "sales";
             if (tk == "Purchase") return "purchase";
             if (tk == "Purchase Order" || tk == "PurchaseOrder") return "purchaseorder";
+            if (tk == "SalesQuotation" || tk == "Sales Quotation") return "quotation";
             if (tk == "CustomerOutstandingReport") return "customeroutstanding";
             if (tk == "CustomerReceiptReport") return "customerreceiptreport";
             if (tk == "CustomerLedgerReport") return "customerledger";
@@ -3588,6 +3597,36 @@ namespace PosBranch_Win
             var group = new Infragistics.Win.UltraWinToolbars.RibbonGroup("PrintReports", "Print Reports");
             ultraToolbarsManager1.Ribbon.Tabs["ribbonGeneralSetup"].Groups.Add(group);
             group.Tools.AddTool(tool.Key);
+        }
+
+        private void AddSalesQuotationRibbonTool()
+        {
+            const string key = "SalesQuotation";
+            if (!ultraToolbarsManager1.Tools.Exists(key))
+            {
+                var tool = new Infragistics.Win.UltraWinToolbars.ButtonTool(key);
+                tool.SharedProps.Caption = "Sales Quotation";
+                tool.SharedProps.ToolTipText = "Create, manage, and convert Sales Quotations / Estimates";
+                ultraToolbarsManager1.Tools.Add(tool);
+            }
+
+            // Add only to Customer -> Transaction ribbon group (not Home)
+            var customerTab = ultraToolbarsManager1.Ribbon.Tabs
+                .Cast<Infragistics.Win.UltraWinToolbars.RibbonTab>()
+                .FirstOrDefault(t => string.Equals(t.Caption, "Customer", StringComparison.OrdinalIgnoreCase));
+            if (customerTab == null || customerTab.Groups.Count == 0) return;
+
+            var txGroup = customerTab.Groups
+                .Cast<Infragistics.Win.UltraWinToolbars.RibbonGroup>()
+                .FirstOrDefault(g => string.Equals(g.Caption, "Transaction", StringComparison.OrdinalIgnoreCase))
+                ?? customerTab.Groups[0];
+
+            if (!txGroup.Tools.Exists(key))
+            {
+                var instance = txGroup.Tools.AddTool(key);
+                instance.InstanceProps.MinimumSizeOnRibbon = Infragistics.Win.UltraWinToolbars.RibbonToolSize.Large;
+                instance.InstanceProps.PreferredSizeOnRibbon = Infragistics.Win.UltraWinToolbars.RibbonToolSize.Large;
+            }
         }
 
         private void ultraToolbarsManager1_ToolClick_1(object sender, Infragistics.Win.UltraWinToolbars.ToolClickEventArgs e)
@@ -4389,6 +4428,22 @@ namespace PosBranch_Win
             {
                 frmPurchaseOrder purchaseOrder = new frmPurchaseOrder();
                 OpenFormInTabSafe(purchaseOrder, "Purchase Order");
+            }
+            if (e.Tool.Key == "SalesQuotation")
+            {
+                Transaction.FrmSalesQuotation quotation = new Transaction.FrmSalesQuotation();
+                OpenFormInTabSafe(quotation, "Sales Quotation");
+            }
+            if (e.Tool.Key == "SalesQuotationRegister")
+            {
+                using (var dlg = new DialogBox.FrmQuotationListDialog(false))
+                {
+                    if (dlg.ShowDialog() == DialogResult.OK && dlg.SelectedQuotationId > 0)
+                    {
+                        var quotation = new Transaction.FrmSalesQuotation(dlg.SelectedQuotationId);
+                        OpenFormInTabSafe(quotation, "Sales Quotation");
+                    }
+                }
             }
             if (e.Tool.Key == "Purchase R/n" || e.Tool.Key == "Purchase Return" || e.Tool.Key == "purchasereturn")
             {
