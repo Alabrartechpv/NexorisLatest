@@ -143,6 +143,9 @@ BEGIN
     IF EXISTS(SELECT 1 FROM dbo.SalesmanStockBalance WHERE CompanyId=@CompanyId AND
         (ReservedQty<0 OR (SalesmanId>0 AND (StockQty<0 OR ReservedQty>StockQty))))
         THROW 51001,'Insufficient assigned or available salesman stock.',1;
+    IF EXISTS(SELECT 1 FROM dbo.SalesmanStockBalance WHERE CompanyId=@CompanyId AND SalesmanId>0
+        AND (StockQty>0 OR ReservedQty>0) GROUP BY BranchId,ItemId HAVING COUNT(*)>1)
+        THROW 51020,'This item already belongs to another salesman. Return or transfer all existing assigned stock first.',1;
     IF EXISTS(
         SELECT 1 FROM (
             SELECT CompanyId,BranchId,ItemId,SUM(CASE WHEN SalesmanId>0 THEN StockQty ELSE ReservedQty END) RequiredStock
@@ -238,6 +241,13 @@ BEGIN
         IF ISNULL(@Held,0)<>0 THROW 51004,'Release held bills before removing this item.',1;
         IF ISNULL(@Qty,0)<=0 THROW 51006,'No assigned stock remains for this item.',1;
     END;
+    -- A full transfer releases the previous account; a partial transfer would split ownership.
+    IF @ToSalesmanId>0 AND EXISTS(
+        SELECT 1 FROM dbo.SalesmanStockBalance b
+        WHERE b.CompanyId=@CompanyId AND b.BranchId=@BranchId AND b.ItemId=@ItemId
+          AND b.SalesmanId>0 AND b.SalesmanId<>@ToSalesmanId AND (b.StockQty>0 OR b.ReservedQty>0)
+          AND NOT(b.SalesmanId=@FromSalesmanId AND b.StockQty=@Qty AND b.ReservedQty=0))
+        THROW 51020,'This item already belongs to another salesman. Return or transfer all existing assigned stock first.',1;
     DECLARE @Cost decimal(19,4),@AssignmentId bigint;
     SELECT @Cost=CONVERT(decimal(19,4),ps.Cost) FROM dbo.PriceSettings ps
         JOIN dbo.ItemMaster im ON im.ItemId=ps.ItemId AND im.BaseUnitId=ps.UnitId
@@ -402,14 +412,17 @@ BEGIN
               AND NOT EXISTS(SELECT 1 FROM dbo.SDetails d WHERE d.CompanyId=h.CompanyId AND d.BranchId=h.BranchId AND d.FinYearId=h.FinYearId AND d.BillNo=h.BillNo)
         )
         INSERT @Desired
-        SELECT d.SlNo,COALESCE(s.SalesmanId,old.SalesmanId,0),d.ItemId,
+        SELECT d.SlNo,COALESCE(old.SalesmanId,assigned.SalesmanId,0),d.ItemId,
           CASE WHEN @Hold=1 THEN 0 ELSE -q.BaseQty END,CASE WHEN @Hold=1 THEN q.BaseQty ELSE 0 END,
           ISNULL(d.Cost,0)/p.Packing,CASE WHEN @Hold=1 THEN 0 ELSE ISNULL(d.TotalAmount,0)-ISNULL(d.TaxAmt,0) END,
           CASE WHEN @Hold=1 THEN 0 ELSE ISNULL(d.Qty,0)*ISNULL(d.Cost,0) END,0,0,
           CASE WHEN @Hold=1 THEN N'Held bill' ELSE N'Sales invoice' END
-        FROM Lines d LEFT JOIN @Selection s ON s.[LineNo]=d.SlNo
+        FROM Lines d
         LEFT JOIN dbo.SalesmanDocumentLine old ON old.CompanyId=@CompanyId AND old.BranchId=@BranchId AND old.FinYearId=@FinYearId
           AND old.SourceType='SALE' AND old.DocumentId=@DocumentId AND old.[LineNo]=d.SlNo AND old.ItemId=d.ItemId
+        OUTER APPLY(SELECT MIN(b.SalesmanId) SalesmanId FROM dbo.SalesmanStockBalance b
+          WHERE b.CompanyId=@CompanyId AND b.BranchId=@BranchId AND b.ItemId=d.ItemId AND b.SalesmanId>0
+            AND (b.StockQty>0 OR b.ReservedQty>0)) assigned
         CROSS APPLY(VALUES(CASE WHEN ISNULL(d.Packing,0)>0 THEN d.Packing ELSE 1 END)) p(Packing)
         CROSS APPLY(VALUES(CONVERT(decimal(19,4),ISNULL(d.Qty,0)*p.Packing))) q(BaseQty)
         WHERE q.BaseQty>0;
@@ -446,7 +459,7 @@ BEGIN
               AND NOT EXISTS(SELECT 1 FROM @Selection s WHERE s.[LineNo]=d.SlNo))
             THROW 51011,'This returned item was sold from multiple stock accounts. Select the original stock source for each return line.',1;
         INSERT @Desired
-        SELECT d.SlNo,COALESCE(s.SalesmanId,original.Owner,0),d.ItemId,q.BaseQty,0,
+        SELECT d.SlNo,COALESCE(original.Owner,s.SalesmanId,0),d.ItemId,q.BaseQty,0,
           ISNULL(original.UnitCost,ISNULL(d.Cost,0)/p.Packing),
           -ISNULL(original.RevenuePerUnit,0)*q.BaseQty,-ISNULL(original.UnitCost,0)*q.BaseQty,
           -ISNULL(original.CommissionPerUnit,0)*q.BaseQty,-ISNULL(original.IncentivePerUnit,0)*q.BaseQty,N'Sales return'
@@ -454,12 +467,15 @@ BEGIN
         LEFT JOIN @Selection s ON s.[LineNo]=d.SlNo
         CROSS APPLY(VALUES(CASE WHEN ISNULL(d.Packing,0)>0 THEN d.Packing ELSE 1 END)) p(Packing)
         CROSS APPLY(VALUES(CONVERT(decimal(19,4),ISNULL(d.ReturnQty,0)*p.Packing))) q(BaseQty)
+        OUTER APPLY(SELECT COUNT(DISTINCT l.SalesmanId) OwnerCount FROM dbo.SalesmanDocumentLine l
+          WHERE l.CompanyId=h.CompanyId AND l.BranchId=h.BranchId AND l.FinYearId=h.FinYearId
+            AND l.SourceType='SALE' AND l.DocumentId=TRY_CONVERT(bigint,h.InvoiceNo) AND l.ItemId=d.ItemId AND l.QtyDelta<0) ownership
         OUTER APPLY(SELECT MIN(l.SalesmanId) Owner,SUM(l.CostValue)/NULLIF(-SUM(l.QtyDelta),0) UnitCost,
           SUM(l.SalesValue)/NULLIF(-SUM(l.QtyDelta),0) RevenuePerUnit,
           SUM(l.Commission)/NULLIF(-SUM(l.QtyDelta),0) CommissionPerUnit,SUM(l.Incentive)/NULLIF(-SUM(l.QtyDelta),0) IncentivePerUnit
           FROM dbo.SalesmanDocumentLine l WHERE l.CompanyId=h.CompanyId AND l.BranchId=h.BranchId AND l.FinYearId=h.FinYearId
             AND l.SourceType='SALE' AND l.DocumentId=TRY_CONVERT(bigint,h.InvoiceNo) AND l.ItemId=d.ItemId AND l.QtyDelta<0
-            AND (s.SalesmanId IS NULL OR l.SalesmanId=s.SalesmanId)) original
+            AND (ownership.OwnerCount=1 OR s.SalesmanId IS NULL OR l.SalesmanId=s.SalesmanId)) original
         WHERE h.CompanyId=@CompanyId AND h.BranchId=@BranchId AND h.FinYearId=@FinYearId AND h.SReturnNo=@DocumentId
           AND q.BaseQty>0 AND ISNULL(h.CancelFlag,0)=0;
     END
@@ -498,7 +514,7 @@ BEGIN
           AND old.SourceType='ADJUSTMENT' AND old.DocumentId=@DocumentId AND old.[LineNo]=d.SlNo AND old.ItemId=d.ItemId
         WHERE h.CompanyId=@CompanyId AND h.BranchId=@BranchId AND h.FinYearId=@FinYearId AND h.Id=@DocumentId AND ISNULL(h.CancelFlag,0)=0;
     END;
-    IF @Delete=0 AND EXISTS(SELECT 1 FROM @Selection s WHERE s.SalesmanId>0 AND NOT EXISTS(SELECT 1 FROM @Desired d WHERE d.[LineNo]=s.[LineNo]))
+    IF @Delete=0 AND @SourceType<>'SALE' AND EXISTS(SELECT 1 FROM @Selection s WHERE s.SalesmanId>0 AND NOT EXISTS(SELECT 1 FROM @Desired d WHERE d.[LineNo]=s.[LineNo]))
         THROW 51017,'Selected stock source does not match a saved document line.',1;
     IF @SourceType='SALE' AND EXISTS(
        SELECT 1 FROM (

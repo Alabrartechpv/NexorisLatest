@@ -172,20 +172,20 @@ WHERE CompanyId=@CompanyId AND ISNULL(IsDelete,0)=0 ORDER BY UserName;", Connect
             }
         }
 
-        public HashSet<long> AssignedItems(int salesmanId)
+        public Dictionary<long, int> AssignedOwners()
         {
-            var items = new HashSet<long>();
-            if (salesmanId <= 0 || !IsInstalled()) return items;
-            using (var command = new SqlCommand(@"SELECT ItemId FROM dbo.SalesmanStockBalance
-WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND SalesmanId=@SalesmanId AND StockQty>0", Connection))
+            var owners = new Dictionary<long, int>();
+            if (!IsInstalled()) return owners;
+            using (var command = new SqlCommand(@"SELECT ItemId, MIN(SalesmanId) FROM dbo.SalesmanStockBalance
+WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND SalesmanId>0 AND (StockQty>0 OR ReservedQty>0)
+GROUP BY ItemId HAVING COUNT(*)=1", Connection))
             {
                 command.Parameters.AddWithValue("@CompanyId", SessionContext.CompanyId);
                 command.Parameters.AddWithValue("@BranchId", SessionContext.BranchId);
-                command.Parameters.AddWithValue("@SalesmanId", salesmanId);
                 using (var reader = command.ExecuteReader())
-                    while (reader.Read()) items.Add(reader.GetInt64(0));
+                    while (reader.Read()) owners.Add(reader.GetInt64(0), reader.GetInt32(1));
             }
-            return items;
+            return owners;
         }
 
         public DataTable Rules(int salesmanId)

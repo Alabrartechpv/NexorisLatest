@@ -64,7 +64,6 @@ namespace PosBranch_Win.Master
         private bool binding;
         private int reportVersion;
         private bool reportLoading;
-        private readonly Dictionary<UltraGrid, DataTable> pendingGrids = new Dictionary<UltraGrid, DataTable>();
         private readonly long? itemFilter;
 
         public frmSalesmanMaster() : this(null, false) { }
@@ -158,7 +157,6 @@ namespace PosBranch_Win.Master
             Controls.Add(totals);
             totals.Dock = DockStyle.Top;
             Controls.Add(filters);
-            tabs.SelectedTabChanged += (s, e) => ApplyPendingGrid();
             salesman.ValueChanged += (s, e) => { if (!binding) SelectSalesman(); };
             Load += (s, e) => Run(() =>
             {
@@ -179,7 +177,6 @@ namespace PosBranch_Win.Master
                 using (var repository = new SalesmanRepository())
                 using (DataSet data = repository.Report(selectedId, from.DateTime, to.DateTime, id))
                     BindGrid(activity, data.Tables[1].Copy());
-                pendingGrids.Remove(activity);
                 tabs.SelectedTab = tabs.Tabs.Cast<UltraTab>().First(page => page.Text == "Stock Activity");
             };
             FormClosing += (s, e) => { foreach (var theme in gridThemes.Values) theme.SaveLayout(); };
@@ -321,8 +318,8 @@ namespace PosBranch_Win.Master
 
         private void BindGrid(UltraGrid grid, object data)
         {
-            grid.DataSource = data;
-            if (gridThemes.TryGetValue(grid, out FinancialReportGrid theme)) theme.DataBound();
+            if (gridThemes.TryGetValue(grid, out FinancialReportGrid theme)) theme.BindData(data);
+            else grid.DataSource = data;
         }
 
         private void AddTab(UltraTabControl control, string title, Control content)
@@ -408,7 +405,6 @@ namespace PosBranch_Win.Master
             ++reportVersion;
             reportLoading = false;
             tabs.Enabled = true;
-            pendingGrids.Clear();
             selectedId = 0;
             selectedCancelled = false;
             binding = true;
@@ -467,6 +463,12 @@ namespace PosBranch_Win.Master
                     {
                         if (data.Tables[0].Rows.Count == 0)
                             throw new InvalidOperationException("This item is not available in the branch stock.");
+                        if (repository.AssignedOwners().TryGetValue(dialog.SelectedItemId, out int ownerId) && ownerId != selectedId)
+                        {
+                            DataRow owner = people?.Select("SalesmanId = " + ownerId).FirstOrDefault();
+                            string ownerName = owner == null ? $"salesman #{ownerId}" : Convert.ToString(owner["SalesmanName"]);
+                            throw new InvalidOperationException($"This item is already assigned to {ownerName}.");
+                        }
                         DataRow item = data.Tables[0].Rows[0];
                         items.Selected.Rows.Clear();
                         items.ActiveRow = null;
@@ -534,7 +536,6 @@ namespace PosBranch_Win.Master
             {
                 ++reportVersion;
                 reportLoading = false;
-                pendingGrids.Clear();
                 foreach (var grid in gridThemes.Keys) BindGrid(grid, null);
                 foreach (Control control in dashboard.Controls.Cast<Control>().ToArray()) control.Dispose();
                 ClearAssignmentItem();
@@ -570,27 +571,25 @@ namespace PosBranch_Win.Master
                     }
                 });
                 if (IsDisposed || Disposing || version != reportVersion) return;
-                pendingGrids.Clear();
-                pendingGrids[items] = tables[1];
-                pendingGrids[activity] = tables[2];
-                pendingGrids[sales] = tables[3];
-                pendingGrids[returns] = tables[4];
-                pendingGrids[adjustments] = tables[5];
-                pendingGrids[earnings] = tables[6];
-                pendingGrids[settlements] = tables[7];
-                pendingGrids[allocation] = tables[8];
-                if (!reportOnly) pendingGrids[rules] = tables[9];
+                BindGrid(items, tables[1]);
+                items.ActiveRow = null;
+                items.Selected.Rows.Clear();
+                ClearAssignmentItem();
+                BindGrid(activity, tables[2]);
+                BindGrid(sales, tables[3]);
+                BindGrid(returns, tables[4]);
+                BindGrid(adjustments, tables[5]);
+                BindGrid(earnings, tables[6]);
+                BindGrid(settlements, tables[7]);
+                if (itemFilter.HasValue) BindGrid(allocation, tables[8]);
+                if (!reportOnly) BindGrid(rules, tables[9]);
                 DataRow summary = tables[6].Rows[0];
                 BindDashboard(tables[0], summary);
-                ClearAssignmentItem();
-                reportLoading = false;
-                ApplyPendingGrid();
                 totals.Text = $"Stock Value  {tables[0].Compute("SUM(StockValue)", ""):N2}     Net Sales  {summary["NetSales"]:N2}     Profit  {summary["GrossProfit"]:N2}     Commission  {summary["Commission"]:N2}     Incentive  {summary["Incentive"]:N2}";
             }
             catch (Exception ex)
             {
                 if (IsDisposed || Disposing || version != reportVersion) return;
-                pendingGrids.Clear();
                 foreach (var grid in gridThemes.Keys) BindGrid(grid, null);
                 foreach (Control control in dashboard.Controls.Cast<Control>().ToArray()) control.Dispose();
                 totals.Text = "Could not load salesman details";
@@ -603,35 +602,6 @@ namespace PosBranch_Win.Master
                     reportLoading = false;
                     tabs.Enabled = true;
                 }
-            }
-        }
-
-        private void ApplyPendingGrid()
-        {
-            if (reportLoading || tabs.SelectedTab == null) return;
-            UltraGrid grid;
-            switch (tabs.SelectedTab.Text)
-            {
-                case "Assigned Items": grid = items; break;
-                case "Stock Activity": grid = activity; break;
-                case "Sales": grid = sales; break;
-                case "Sales Return": grid = returns; break;
-                case "Adjustments": grid = adjustments; break;
-                case "Commission & Incentives": grid = earnings; break;
-                case "Settlement": grid = settlements; break;
-                case "Earning Rules": grid = rules; break;
-                case "Item stock by salesman": grid = allocation; break;
-                case "Dashboard": grid = moving; break;
-                default: return;
-            }
-            if (!pendingGrids.TryGetValue(grid, out DataTable table)) return;
-            pendingGrids.Remove(grid);
-            BindGrid(grid, table);
-            if (grid == items)
-            {
-                items.ActiveRow = null;
-                items.Selected.Rows.Clear();
-                ClearAssignmentItem();
             }
         }
 
@@ -665,7 +635,7 @@ namespace PosBranch_Win.Master
             var movement = stock.Clone();
             foreach (DataRow row in stock.Select("AssignedStock <> 0 OR SoldQty <> 0", "SoldQty DESC"))
                 movement.ImportRow(row);
-            pendingGrids[moving] = movement;
+            BindGrid(moving, movement);
         }
 
         private static DataTable Filter(DataTable table, string kind)

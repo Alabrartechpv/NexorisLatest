@@ -1,4 +1,4 @@
-using Infragistics.Win;
+﻿using Infragistics.Win;
 using Infragistics.Win.UltraWinGrid;
 using ModelClass;
 using Repository.MasterRepositry;
@@ -12,7 +12,7 @@ namespace PosBranch_Win.Transaction
     {
         internal const string Column = "StockSalesmanId";
 
-        internal static void Attach(UltraGrid grid)
+        internal static void Attach(UltraGrid grid, bool automatic = false)
         {
             grid.InitializeLayout += (sender, args) =>
             {
@@ -30,7 +30,7 @@ namespace PosBranch_Win.Transaction
                     if (!band.Columns.Exists(Column))
                         band.Columns.Add(Column);
                     var column = band.Columns[Column];
-                    column.Header.Caption = "Stock Source";
+                    column.Header.Caption = automatic ? "Assigned Salesman / Stock Source" : "Stock Source";
                     column.Hidden = false;
                     column.Width = 145;
                     var list = new ValueList();
@@ -39,7 +39,7 @@ namespace PosBranch_Win.Transaction
                         list.ValueListItems.Add(Convert.ToInt32(salesman["SalesmanId"]), Convert.ToString(salesman["SalesmanName"]));
                     column.ValueList = list;
                     column.Style = Infragistics.Win.UltraWinGrid.ColumnStyle.DropDownList;
-                    column.CellActivation = Activation.AllowEdit;
+                    column.CellActivation = automatic ? Activation.NoEdit : Activation.AllowEdit;
                 }
             };
         }
