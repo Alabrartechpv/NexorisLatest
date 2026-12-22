@@ -268,13 +268,42 @@ BEGIN
     COMMIT;
 END;
 GO
+IF OBJECT_ID(N'dbo.POS_SalesmanSetAssignedQty',N'P') IS NULL EXEC(N'CREATE PROCEDURE dbo.POS_SalesmanSetAssignedQty AS RETURN 0');
+GO
+ALTER PROCEDURE dbo.POS_SalesmanSetAssignedQty @CompanyId int,@BranchId int,@FinYearId int,@UserId int,
+    @SalesmanId int,@ItemId bigint,@Quantity decimal(19,4),@Add bit=0,@Remarks nvarchar(500),@RequestId uniqueidentifier
+AS
+BEGIN
+    SET NOCOUNT ON; SET XACT_ABORT ON;
+    IF @Quantity<0 OR (@Add=1 AND @Quantity=0) OR @SalesmanId<=0
+        THROW 51006,'Enter a valid quantity.',1;
+    BEGIN TRANSACTION;
+    EXEC dbo.POS_SalesmanLock @CompanyId;
+    IF EXISTS(SELECT 1 FROM dbo.SalesmanStockAssignmentMaster WHERE RequestId=@RequestId)
+    BEGIN COMMIT; RETURN; END;
+    DECLARE @Stock decimal(19,4),@Held decimal(19,4),@Delta decimal(19,4);
+    SELECT @Stock=StockQty,@Held=ReservedQty FROM dbo.SalesmanStockBalance
+    WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND SalesmanId=@SalesmanId AND ItemId=@ItemId;
+    IF ISNULL(@Stock,0)<=0 THROW 51006,'This item has no remaining assigned stock. Refresh the grid.',1;
+    SET @Delta=CASE WHEN @Add=1 THEN @Quantity ELSE @Quantity-@Stock END;
+    IF @Stock+@Delta<@Held THROW 51004,'Release held bills before reducing assigned stock below its reserved quantity.',1;
+    IF @Delta>0
+        EXEC dbo.POS_SalesmanStockAssignment @CompanyId,@BranchId,@FinYearId,@UserId,0,@SalesmanId,@ItemId,@Delta,@Remarks,@RequestId;
+    IF @Delta<0
+    BEGIN
+        SET @Delta=-@Delta;
+        EXEC dbo.POS_SalesmanStockAssignment @CompanyId,@BranchId,@FinYearId,@UserId,@SalesmanId,0,@ItemId,@Delta,@Remarks,@RequestId;
+    END;
+    COMMIT;
+END;
+GO
 IF OBJECT_ID(N'dbo.POS_SalesmanStockReport',N'P') IS NULL EXEC(N'CREATE PROCEDURE dbo.POS_SalesmanStockReport AS RETURN 0');
 GO
 ALTER PROCEDURE dbo.POS_SalesmanStockReport @CompanyId int,@BranchId int,@SalesmanId int,@FromDate date=NULL,@ToDate date=NULL,@ItemId bigint=NULL
 AS
 BEGIN
     SET NOCOUNT ON;
-    SELECT im.ItemId,im.Description AS ItemName,im.Barcode,ps.Unit,
+    SELECT im.ItemId,im.Description AS ItemName,ISNULL(mv.Profit,0) AS Profit,im.Barcode,ps.Unit,
        CONVERT(decimal(19,4),ps.Stock) AS BranchStock,
        CONVERT(decimal(19,4),ps.Stock)-ISNULL(a.AssignedQty,0) AS GeneralStock,
        ISNULL(mv.AssignedIn,0) AS AssignedQty,ISNULL(mv.SoldQty,0) AS SoldQty,
@@ -292,7 +321,8 @@ BEGIN
           SUM(CASE WHEN SourceType='TRANSFER' AND QtyDelta>0 THEN QtyDelta ELSE 0 END) AssignedIn,
           -SUM(CASE WHEN SourceType='SALE' THEN QtyDelta ELSE 0 END) SoldQty,
           SUM(CASE WHEN SourceType='RETURN' THEN QtyDelta ELSE 0 END) ReturnedQty,
-          SUM(CASE WHEN SourceType='ADJUSTMENT' THEN QtyDelta ELSE 0 END) AdjustedQty
+          SUM(CASE WHEN SourceType='ADJUSTMENT' THEN QtyDelta ELSE 0 END) AdjustedQty,
+          SUM(SalesValue-CostValue) Profit
           FROM dbo.SalesmanStockMovement m WHERE m.CompanyId=@CompanyId AND m.BranchId=@BranchId AND m.SalesmanId=@SalesmanId
            AND m.ItemId=im.ItemId AND (@FromDate IS NULL OR m.CreatedOn>=@FromDate) AND (@ToDate IS NULL OR m.CreatedOn<DATEADD(day,1,@ToDate))) mv
     WHERE ps.CompanyId=@CompanyId AND ps.BranchId=@BranchId AND (@ItemId IS NULL OR im.ItemId=@ItemId)
@@ -301,7 +331,7 @@ BEGIN
     SELECT m.CreatedOn,m.SourceType,m.DocumentId,m.[LineNo],m.FinYearId,m.ItemId,im.Description ItemName,
       m.SalesmanId,sm.SalesmanName,CASE WHEN m.QtyDelta>0 THEN m.QtyDelta ELSE 0 END StockIn,
       CASE WHEN m.QtyDelta<0 THEN -m.QtyDelta ELSE 0 END StockOut,m.ReservedDelta,m.BalanceAfter,
-      m.UnitCost,m.SalesValue,m.CostValue,m.Commission,m.Incentive,m.Reason,m.UserId,m.ReversesMovementId
+      m.UnitCost,m.SalesValue,m.CostValue,m.SalesValue-m.CostValue AS Profit,m.Commission,m.Incentive,m.Reason,m.UserId,m.ReversesMovementId
     FROM dbo.SalesmanStockMovement m LEFT JOIN dbo.ItemMaster im ON im.ItemId=m.ItemId
     LEFT JOIN dbo.SalesmanMaster sm ON sm.SalesmanId=m.SalesmanId
     WHERE m.CompanyId=@CompanyId AND m.BranchId=@BranchId AND (@SalesmanId=0 OR m.SalesmanId=@SalesmanId)
@@ -327,6 +357,31 @@ BEGIN
     LEFT JOIN dbo.SalesmanLegacyHoldBalance legacy ON legacy.CompanyId=@CompanyId AND legacy.BranchId=@BranchId AND legacy.ItemId=@ItemId
     WHERE @ItemId IS NOT NULL;
 
+END;
+GO
+IF OBJECT_ID(N'dbo.POS_SalesmanAssignmentItems',N'P') IS NULL EXEC(N'CREATE PROCEDURE dbo.POS_SalesmanAssignmentItems AS RETURN 0');
+GO
+ALTER PROCEDURE dbo.POS_SalesmanAssignmentItems @CompanyId int,@BranchId int
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT im.ItemId,im.Description ItemName,im.Barcode,ps.Unit,ISNULL(im.GroupId,0) GroupId,
+      ISNULL(g.GroupName,'') GroupName,ISNULL(im.CategoryId,0) CategoryId,ISNULL(c.CategoryName,'') CategoryName,
+      CONVERT(decimal(19,4),ps.Cost) UnitCost,CONVERT(decimal(19,4),ps.Stock) BranchStock,
+      CONVERT(decimal(19,4),ps.Stock)-ISNULL(a.Required,0)-ISNULL(h.Qty,0) AvailableGeneral,
+      ISNULL(a.OwnerId,0) OwnerId,ISNULL(sm.SalesmanName,'') AssignedTo,
+      CONVERT(decimal(19,4),0) AssignQty
+    FROM dbo.ItemMaster im
+    JOIN dbo.PriceSettings ps ON ps.ItemId=im.ItemId AND ps.UnitId=im.BaseUnitId
+    LEFT JOIN dbo.[Group] g ON g.Id=im.GroupId
+    LEFT JOIN dbo.Category c ON c.Id=im.CategoryId
+    OUTER APPLY(SELECT SUM(CASE WHEN b.SalesmanId>0 THEN b.StockQty ELSE b.ReservedQty END) Required,
+      MAX(CASE WHEN b.SalesmanId>0 AND (b.StockQty>0 OR b.ReservedQty>0) THEN b.SalesmanId END) OwnerId
+      FROM dbo.SalesmanStockBalance b WHERE b.CompanyId=@CompanyId AND b.BranchId=@BranchId AND b.ItemId=im.ItemId) a
+    LEFT JOIN dbo.SalesmanLegacyHoldBalance h ON h.CompanyId=@CompanyId AND h.BranchId=@BranchId AND h.ItemId=im.ItemId
+    LEFT JOIN dbo.SalesmanMaster sm ON sm.SalesmanId=a.OwnerId
+    WHERE ps.CompanyId=@CompanyId AND ps.BranchId=@BranchId AND ISNULL(im.Hide,0)=0
+    ORDER BY im.Description;
 END;
 GO
 IF OBJECT_ID(N'dbo.POS_SalesmanSettlement',N'P') IS NULL EXEC(N'CREATE PROCEDURE dbo.POS_SalesmanSettlement AS RETURN 0');
@@ -435,8 +490,8 @@ BEGIN
                 UPDATE @Desired SET SalesValue=ROUND(SalesValue*@HeaderNet/@LineNet,4);
         END;
         UPDATE d SET Commission=ROUND(d.SalesValue*COALESCE(old.Commission/NULLIF(old.SalesValue,0)*100,earningRule.CommissionPercent,m.CommissionPercent)/100,4),
-          Incentive=ROUND(CASE WHEN d.SalesValue>d.CostValue THEN (d.SalesValue-d.CostValue)
-            *COALESCE(old.Incentive/NULLIF(old.SalesValue-old.CostValue,0)*100,earningRule.IncentivePercent,m.IncentivePercent)/100 ELSE 0 END,4)
+          Incentive=ROUND(d.SalesValue*COALESCE(ROUND(old.Incentive/NULLIF(old.SalesValue,0)*100,4),
+            earningRule.IncentivePercent,m.IncentivePercent)/100,4)
         FROM @Desired d JOIN dbo.SalesmanMaster m ON m.SalesmanId=d.SalesmanId
         JOIN dbo.ItemMaster im ON im.ItemId=d.ItemId
         LEFT JOIN dbo.SalesmanDocumentLine old ON old.CompanyId=@CompanyId AND old.BranchId=@BranchId AND old.FinYearId=@FinYearId
@@ -566,6 +621,47 @@ BEGIN
       WHERE h.CompanyId=m.CompanyId AND h.BranchId=m.BranchId AND h.ItemId=m.ItemId AND h.SalesmanId=m.SalesmanId AND h.MovementId<=m.MovementId) b
     WHERE m.MovementId>@FirstMovement AND m.CompanyId=@CompanyId AND m.BranchId=@BranchId;
     EXEC dbo.POS_SalesmanValidateStock @CompanyId;
+END;
+GO
+-- Convert incentives recorded under the former gross-profit calculation exactly once.
+-- Recover the historical rate where the original margin allows it; otherwise use the saved rules.
+IF NOT EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1
+    AND major_id=OBJECT_ID(N'dbo.SalesmanStockMovement') AND minor_id=0 AND name=N'IncentiveSalesValueBasis')
+BEGIN
+    BEGIN TRANSACTION;
+    DECLARE @CompanyId int;
+    DECLARE incentiveCompanies CURSOR LOCAL FAST_FORWARD FOR SELECT DISTINCT CompanyId FROM dbo.SalesmanMaster ORDER BY CompanyId;
+    OPEN incentiveCompanies;
+    FETCH NEXT FROM incentiveCompanies INTO @CompanyId;
+    WHILE @@FETCH_STATUS=0
+    BEGIN
+        EXEC dbo.POS_SalesmanLock @CompanyId;
+        FETCH NEXT FROM incentiveCompanies INTO @CompanyId;
+    END;
+    CLOSE incentiveCompanies;
+    DEALLOCATE incentiveCompanies;
+    IF NOT EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1
+        AND major_id=OBJECT_ID(N'dbo.SalesmanStockMovement') AND minor_id=0 AND name=N'IncentiveSalesValueBasis')
+    BEGIN
+        UPDATE movement SET Incentive=ROUND(movement.SalesValue*r.Rate/100,4)
+        FROM dbo.SalesmanStockMovement movement
+        JOIN dbo.SalesmanMaster sm ON sm.SalesmanId=movement.SalesmanId
+        LEFT JOIN dbo.ItemMaster im ON im.ItemId=movement.ItemId
+        OUTER APPLY(SELECT TOP 1 er.IncentivePercent FROM dbo.SalesmanEarningRule er
+          WHERE er.SalesmanId=movement.SalesmanId AND er.IsActive=1
+            AND (er.ItemId=movement.ItemId OR er.CategoryId=im.CategoryId)
+          ORDER BY CASE WHEN er.ItemId IS NOT NULL THEN 0 ELSE 1 END,er.RuleId) earningRule
+        CROSS APPLY(SELECT CASE WHEN SIGN(movement.SalesValue)=SIGN(movement.SalesValue-movement.CostValue)
+          THEN ROUND(movement.Incentive/NULLIF(movement.SalesValue-movement.CostValue,0)*100,4)
+          ELSE COALESCE(earningRule.IncentivePercent,sm.IncentivePercent) END Rate) r
+        WHERE movement.SourceType IN ('SALE','RETURN') AND movement.SalesValue<>0;
+        UPDATE line SET Incentive=movement.Incentive
+        FROM dbo.SalesmanDocumentLine line JOIN dbo.SalesmanStockMovement movement ON movement.MovementId=line.MovementId
+        WHERE line.SourceType IN ('SALE','RETURN') AND line.Incentive<>movement.Incentive;
+        EXEC sys.sp_addextendedproperty @name=N'IncentiveSalesValueBasis',@value=N'1',
+          @level0type=N'SCHEMA',@level0name=N'dbo',@level1type=N'TABLE',@level1name=N'SalesmanStockMovement';
+    END;
+    COMMIT;
 END;
 GO
 IF OBJECT_ID(N'dbo.TR_PriceSettings_SalesmanStock',N'TR') IS NULL

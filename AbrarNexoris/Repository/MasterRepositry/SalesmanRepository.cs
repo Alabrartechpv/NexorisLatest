@@ -32,7 +32,7 @@ namespace Repository.MasterRepositry
         {
             if (IsInstalled())
             {
-                using (var command = new SqlCommand("SELECT CASE WHEN COL_LENGTH(N'dbo.SalesmanMaster',N'CancelFlag') IS NULL THEN 0 ELSE 1 END", Connection))
+                using (var command = new SqlCommand("SELECT CASE WHEN COL_LENGTH(N'dbo.SalesmanMaster',N'CancelFlag') IS NOT NULL AND EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1 AND major_id=OBJECT_ID(N'dbo.SalesmanStockMovement') AND minor_id=0 AND name=N'IncentiveSalesValueBasis') AND OBJECT_ID(N'dbo.POS_SalesmanAssignmentItems',N'P') IS NOT NULL AND OBJECT_ID(N'dbo.POS_SalesmanSetAssignedQty',N'P') IS NOT NULL THEN 1 ELSE 0 END", Connection))
                     if (Convert.ToInt32(command.ExecuteScalar()) == 1) return;
             }
             if (!SessionContext.IsAdmin)
@@ -141,12 +141,81 @@ WHERE CompanyId=@CompanyId AND ISNULL(IsDelete,0)=0 ORDER BY UserName;", Connect
             }
         }
 
+        public DataTable AssignmentItems()
+        {
+            using (var command = Command("dbo.POS_SalesmanAssignmentItems"))
+            using (var adapter = new SqlDataAdapter(command))
+            {
+                var table = new DataTable();
+                adapter.Fill(table);
+                return table;
+            }
+        }
+
+        public void AssignBatch(int salesmanId, IEnumerable<KeyValuePair<long, decimal>> quantities, string remarks)
+        {
+            if (Connection.State != ConnectionState.Open) Connection.Open();
+            using (var transaction = Connection.BeginTransaction())
+            {
+                try
+                {
+                    foreach (var item in quantities)
+                        Transfer(0, salesmanId, item.Key, item.Value, remarks, Guid.NewGuid(), false, transaction);
+                    transaction.Commit();
+                }
+                catch
+                {
+                    if (transaction.Connection != null) transaction.Rollback();
+                    throw;
+                }
+            }
+        }
+
+        public void ChangeAssignedQuantities(int salesmanId, IEnumerable<long> itemIds, decimal quantity, bool add, string remarks)
+        {
+            if (Connection.State != ConnectionState.Open) Connection.Open();
+            using (var transaction = Connection.BeginTransaction())
+            {
+                try
+                {
+                    foreach (long itemId in itemIds.Distinct())
+                    {
+                        using (var command = Command("dbo.POS_SalesmanSetAssignedQty"))
+                        {
+                            command.Transaction = transaction;
+                            command.Parameters.AddWithValue("@FinYearId", SessionContext.FinYearId);
+                            command.Parameters.AddWithValue("@UserId", SessionContext.UserId);
+                            command.Parameters.AddWithValue("@SalesmanId", salesmanId);
+                            command.Parameters.AddWithValue("@ItemId", itemId);
+                            command.Parameters.AddWithValue("@Quantity", quantity);
+                            command.Parameters.AddWithValue("@Add", add);
+                            command.Parameters.AddWithValue("@Remarks", remarks ?? "");
+                            command.Parameters.AddWithValue("@RequestId", Guid.NewGuid());
+                            command.ExecuteNonQuery();
+                        }
+                    }
+                    transaction.Commit();
+                }
+                catch
+                {
+                    if (transaction.Connection != null) transaction.Rollback();
+                    throw;
+                }
+            }
+        }
+
         public void Transfer(int from, int to, long itemId, decimal qty, string remarks, Guid requestId, bool removeAll = false)
+        {
+            Transfer(from, to, itemId, qty, remarks, requestId, removeAll, null);
+        }
+
+        private void Transfer(int from, int to, long itemId, decimal qty, string remarks, Guid requestId, bool removeAll, SqlTransaction transaction)
         {
             using (var command = Command("dbo.POS_SalesmanStockAssignment"))
             {
                 command.Parameters.AddWithValue("@FinYearId", SessionContext.FinYearId);
                 command.Parameters.AddWithValue("@UserId", SessionContext.UserId);
+                command.Transaction = transaction;
                 command.Parameters.AddWithValue("@FromSalesmanId", from);
                 command.Parameters.AddWithValue("@ToSalesmanId", to);
                 command.Parameters.AddWithValue("@ItemId", itemId);

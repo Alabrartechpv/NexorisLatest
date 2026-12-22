@@ -685,7 +685,7 @@ namespace Repository.MasterRepositry
             add("bankstatement", "Bank Statement Report", "Reports");
             add("shiftreconciliation", "Shift Reconciliation Report", "Reports");
             add("customeroutstanding", "Customer Outstanding Report", "Reports");
-            add("customerreceiptreport", "Customer Receipt Report", "Reports");
+            add("customerreceiptreport", "Customer Receipt Report", "Reports");   
             add("customerledger", "Customer Ledger Report", "Reports");
             add("vendorledger", "Vendor Ledger Statement", "Reports");
             add("vendoroutstanding", "Vendor Outstanding Report", "Reports");

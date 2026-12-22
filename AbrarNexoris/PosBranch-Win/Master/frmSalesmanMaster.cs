@@ -109,12 +109,15 @@ namespace PosBranch_Win.Master
             var transfer = Flow();
             assignmentItem.ReadOnly = true;
             var assignButton = Button("Assign from general", () => Transfer(0, selectedId));
+            var categoryButton = Button("Assign CATEGORY", () => AssignClassification(false));
             transfer.Controls.AddRange(new Control[] { Button("Load Item", PickAssignedItem), Field("Item", assignmentItem),
                 Field("Quantity (base unit)", quantity), assignButton,
+                Button("Assign GROUP", () => AssignClassification(true)),
+                categoryButton,
                 Field("Transfer to", destination), Field("Remarks", remarks),
-                Button("Transfer / return", () => Transfer(selectedId, SelectedAccount(destination))), Button("Remove Item", RemoveAssignedItem),
-                Button("Stock adjustment", OpenAdjustment), Button("Record physical count", RecordCount) });
-            transfer.SetFlowBreak(assignButton, true);
+                Button("Transfer / return", () => Transfer(selectedId, SelectedAccount(destination))), Button("Remove Item", RemoveAssignedItem), Button("Edit Qty", () => ChangeAssignedQty(false)),
+                Button("Add Qty", () => ChangeAssignedQty(true)), Button("STOCK ADJUSTMENT", OpenAdjustment), Button("Record physical count", RecordCount) });
+            transfer.SetFlowBreak(categoryButton, true);
             stockPanel.Controls.Add(GridPanel(items, "AssignedItems"));
             if (!reportOnly) stockPanel.Controls.Add(transfer);
             AddTab(tabs, "Assigned Items", stockPanel);
@@ -286,7 +289,7 @@ namespace PosBranch_Win.Master
             footer.Appearance.BorderColor = GridFooterBorder;
             var theme = new FinancialReportGrid(this, grid, footer, () => Text + "_" + key,
                 "StockValue", "AssignedQty", "SoldQty", "ReturnedQty", "AdjustmentQty", "AssignedStock",
-                "HeldQty", "AvailableQty", "StockIn", "StockOut", "SalesValue", "CostValue", "Commission", "Incentive");
+                "HeldQty", "AvailableQty", "StockIn", "StockOut", "SalesValue", "CostValue", "Profit", "Commission", "Incentive");
             gridThemes.Add(grid, theme);
             theme.Initialize();
             grid.BackColor = BackColor;
@@ -310,7 +313,38 @@ namespace PosBranch_Win.Master
                         numeric ? HAlign.Right : HAlign.Left, column.Header.VisiblePosition);
                 }
                 theme.ApplySavedLayout();
+                if (grid == items && band.Columns.Exists("Select"))
+                {
+                    band.Override.AllowUpdate = DefaultableBoolean.True;
+                    band.Override.CellClickAction = CellClickAction.Edit;
+                    foreach (UltraGridColumn column in band.Columns) column.CellActivation = Activation.NoEdit;
+                    var check = band.Columns["Select"];
+                    check.Hidden = false;
+                    check.Header.Caption = "✓";
+                    check.Header.VisiblePosition = 0;
+                    check.Width = 45;
+                    check.Style = Infragistics.Win.UltraWinGrid.ColumnStyle.CheckBox;
+                    check.CellActivation = Activation.AllowEdit;
+                    if (band.Columns.Exists("AvailableQty"))
+                        band.Columns["AvailableQty"].Header.VisiblePosition = 3;
+                }
             };
+            if (grid == items)
+                grid.InitializeRow += (sender, args) =>
+                {
+                    foreach (string keyName in new[] { "AvailableQty", "GeneralStock" })
+                    {
+                        if (!args.Row.Cells.Exists(keyName)) continue;
+                        var cell = args.Row.Cells[keyName];
+                        if (cell.Value != DBNull.Value && Convert.ToDecimal(cell.Value) <= 10)
+                        {
+                            cell.Appearance.BackColor = Color.MistyRose;
+                            cell.Appearance.ForeColor = Color.DarkRed;
+                            cell.Appearance.FontData.Bold = DefaultableBoolean.True;
+                        }
+                        else cell.Appearance.Reset();
+                    }
+                };
             panel.Controls.Add(grid);
             panel.Controls.Add(footer);
             return panel;
@@ -479,6 +513,191 @@ namespace PosBranch_Win.Master
             });
         }
 
+        private void AssignClassification(bool byGroup)
+        {
+            Run(() =>
+            {
+                if (!SessionContext.IsAdmin) throw new UnauthorizedAccessException("Only an administrator can assign stock.");
+                if (selectedId <= 0 || selectedCancelled || !active.Checked)
+                    throw new InvalidOperationException("Select an active salesman first.");
+
+                int salesmanId = selectedId;
+                string classification = byGroup ? "Group" : "Category";
+                using (var repository = new SalesmanRepository())
+                using (DataTable data = repository.AssignmentItems())
+                using (var dialog = new Form
+                {
+                    Text = $"Assign {classification} - {name.Text}", StartPosition = FormStartPosition.CenterParent,
+                    Size = new Size(980, 540), MinimumSize = new Size(760, 420), BackColor = FormBackColor,
+                    Font = Font
+                })
+                {
+                    string idColumn = classification + "Id";
+                    string nameColumn = classification + "Name";
+                    var choices = data.AsEnumerable()
+                        .Where(row => Convert.ToInt32(row[idColumn]) > 0 && !string.IsNullOrWhiteSpace(Convert.ToString(row[nameColumn])))
+                        .GroupBy(row => Convert.ToInt32(row[idColumn]))
+                        .Select(group => new { Id = group.Key, Name = Convert.ToString(group.First()[nameColumn]) })
+                        .OrderBy(group => group.Name).ToList();
+                    if (choices.Count == 0) throw new InvalidOperationException($"No {classification.ToLowerInvariant()} items are available.");
+
+                    var selector = Combo(220);
+                    foreach (var choice in choices) selector.Items.Add(choice.Id, choice.Name);
+                    data.Columns.Add(new DataColumn("Select", typeof(bool)) { DefaultValue = false });
+                    var view = new DataView(data);
+                    var grid = new DataGridView
+                    {
+                        Dock = DockStyle.Fill, AutoGenerateColumns = false, AllowUserToAddRows = false,
+                        AllowUserToDeleteRows = false, SelectionMode = DataGridViewSelectionMode.CellSelect,
+                        BackgroundColor = FormBackColor, BorderStyle = BorderStyle.FixedSingle,
+                        RowHeadersVisible = false, EnableHeadersVisualStyles = false,
+                        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
+                    };
+                    grid.ColumnHeadersDefaultCellStyle.BackColor = GridHeaderBlueDark;
+                    grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.White;
+                    grid.DefaultCellStyle.ForeColor = ControlTextColor;
+                    grid.AlternatingRowsDefaultCellStyle.BackColor = GridAltRow;
+                    grid.GridColor = GridRowLine;
+                    void AddColumn(string key, string caption, int weight, bool editable = false, bool numeric = false)
+                    {
+                        var column = new DataGridViewTextBoxColumn
+                        {
+                            Name = key, DataPropertyName = key, HeaderText = caption, FillWeight = weight, ReadOnly = !editable
+                        };
+                        if (numeric)
+                        {
+                            column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+                            column.DefaultCellStyle.Format = "0.####";
+                        }
+                        if (editable) column.DefaultCellStyle.BackColor = Color.FromArgb(255, 245, 215);
+                        grid.Columns.Add(column);
+                    }
+                    grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = "Select", DataPropertyName = "Select", HeaderText = "✓", FillWeight = 30 });
+                    grid.CurrentCellDirtyStateChanged += (sender, args) =>
+                    {
+                        if (grid.IsCurrentCellDirty && grid.CurrentCell is DataGridViewCheckBoxCell) grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+                    };
+                    AddColumn("ItemName", "Item Name", 180);
+                    AddColumn("Barcode", "Barcode", 75);
+                    AddColumn("Unit", "Unit", 55);
+                    AddColumn("UnitCost", "Unit Cost", 70, numeric: true);
+                    AddColumn("AvailableGeneral", "Available General", 100, numeric: true);
+                    AddColumn("AssignedTo", "Assigned To", 100);
+                    AddColumn("AssignQty", "Assign Qty", 80, editable: true, numeric: true);
+
+                    bool Eligible(DataRow row) => (Convert.ToInt32(row["OwnerId"]) == 0 ||
+                        Convert.ToInt32(row["OwnerId"]) == salesmanId) && Convert.ToDecimal(row["AvailableGeneral"]) > 0;
+                    grid.CellFormatting += (sender, args) =>
+                    {
+                        if (args.RowIndex >= 0 && grid.Columns[args.ColumnIndex].Name == "AvailableGeneral" &&
+                            args.Value != null && args.Value != DBNull.Value && Convert.ToDecimal(args.Value) <= 10)
+                        {
+                            args.CellStyle.BackColor = Color.MistyRose;
+                            args.CellStyle.ForeColor = Color.DarkRed;
+                        }
+                    };
+                    grid.CellBeginEdit += (sender, args) =>
+                    {
+                        if (grid.Columns[args.ColumnIndex].Name == "AssignQty" &&
+                            grid.Rows[args.RowIndex].DataBoundItem is DataRowView item && !Eligible(item.Row))
+                            args.Cancel = true;
+                    };
+                    grid.CellValidating += (sender, args) =>
+                    {
+                        if (args.RowIndex < 0 || args.ColumnIndex < 0 || grid.Columns[args.ColumnIndex].Name != "AssignQty") return;
+                        if (!(grid.Rows[args.RowIndex].DataBoundItem is DataRowView item)) return;
+                        if (!decimal.TryParse(Convert.ToString(args.FormattedValue), out decimal qty) ||
+                            qty < 0 || (qty > 0 && (!Eligible(item.Row) || qty > Convert.ToDecimal(item["AvailableGeneral"]))) ||
+                            decimal.Round(qty, 4) != qty)
+                        {
+                            args.Cancel = true;
+                            grid.Rows[args.RowIndex].ErrorText = "Enter a quantity within available general stock (up to 4 decimal places).";
+                        }
+                        else grid.Rows[args.RowIndex].ErrorText = string.Empty;
+                    };
+                    grid.DataSource = view;
+                    void LoadSelection()
+                    {
+                        if (selector.Value is int id) view.RowFilter = idColumn + " = " + id;
+                        else view.RowFilter = "1 = 0";
+                    }
+                    selector.ValueChanged += (sender, args) => { if (grid.EndEdit()) LoadSelection(); };
+                    selector.SelectedIndex = 0;
+                    LoadSelection();
+
+                    var allQty = Number(1000000000, 4, 115);
+                    DataRow adjustmentItem = null;
+                    var actions = Flow();
+                    actions.Controls.AddRange(new Control[]
+                    {
+                        Field(classification, selector), Field("Quantity for each", allQty),
+                        Button("Apply quantity", () =>
+                        {
+                            if (!grid.EndEdit()) return;
+                            decimal qty = Convert.ToDecimal(allQty.Value);
+                            int skipped = 0;
+                            var checkedRows = view.Cast<DataRowView>().Where(row => Convert.ToBoolean(row["Select"])).ToList();
+                            foreach (DataRowView item in checkedRows.Count > 0 ? checkedRows : view.Cast<DataRowView>())
+                            {
+                                bool canAssign = Eligible(item.Row) && qty <= Convert.ToDecimal(item["AvailableGeneral"]);
+                                item["AssignQty"] = canAssign ? qty : 0m;
+                                if (!canAssign && qty > 0) skipped++;
+                            }
+                            if (skipped > 0) MessageBox.Show(dialog, $"{skipped} item(s) skipped because stock is unavailable or assigned to another salesman.", dialog.Text);
+                        }),
+                        Button("Add Qty", () =>
+                        {
+                            if (!grid.EndEdit()) return;
+                            decimal qty = Convert.ToDecimal(allQty.Value);
+                            if (qty <= 0) return;
+                            var checkedRows = view.Cast<DataRowView>().Where(row => Convert.ToBoolean(row["Select"])).ToList();
+                            if (checkedRows.Count == 0 && grid.CurrentRow?.DataBoundItem is DataRowView highlighted)
+                                checkedRows.Add(highlighted);
+                            int skipped = 0;
+                            foreach (var item in checkedRows)
+                            {
+                                decimal total = Convert.ToDecimal(item["AssignQty"]) + qty;
+                                if (Eligible(item.Row) && total <= Convert.ToDecimal(item["AvailableGeneral"])) item["AssignQty"] = total;
+                                else skipped++;
+                            }
+                            if (skipped > 0) MessageBox.Show(dialog, $"{skipped} item(s) skipped due to stock availability or ownership.", dialog.Text);
+                        }),
+                        Button("STOCK ADJUSTMENT", () =>
+                        {
+                            if (!grid.EndEdit() || !(grid.CurrentRow?.DataBoundItem is DataRowView item)) return;
+                            if (view.Cast<DataRowView>().Any(row => Convert.ToDecimal(row["AssignQty"]) > 0) &&
+                                MessageBox.Show(dialog, "Open Stock Adjustment and discard pending assignment quantities?", dialog.Text,
+                                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                            adjustmentItem = item.Row;
+                            dialog.DialogResult = DialogResult.Retry;
+                        }),
+                        Button("Assign items", () =>
+                        {
+                            try
+                            {
+                                if (!grid.EndEdit()) return;
+                                var quantities = view.Cast<DataRowView>().Where(row => Convert.ToDecimal(row["AssignQty"]) > 0)
+                                    .Select(row => new KeyValuePair<long, decimal>(Convert.ToInt64(row["ItemId"]), Convert.ToDecimal(row["AssignQty"]))).ToList();
+                                if (quantities.Count == 0) throw new InvalidOperationException("Enter the quantity for at least one item.");
+                                repository.AssignBatch(salesmanId, quantities, remarks.Text.Trim());
+                                dialog.DialogResult = DialogResult.OK;
+                            }
+                            catch (Exception ex) { MessageBox.Show(dialog, ex.Message, dialog.Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                        }),
+                        Button("Cancel", () => dialog.DialogResult = DialogResult.Cancel)
+                    });
+                    dialog.Controls.Add(grid);
+                    dialog.Controls.Add(actions);
+                    DialogResult result = dialog.ShowDialog(this);
+                    if (result == DialogResult.OK) RefreshData();
+                    else if (result == DialogResult.Retry && adjustmentItem != null)
+                        OpenStockAdjustment(Convert.ToInt64(adjustmentItem["ItemId"]), Convert.ToString(adjustmentItem["Barcode"]),
+                            Convert.ToString(adjustmentItem["ItemName"]), Convert.ToString(adjustmentItem["Unit"]),
+                            Convert.ToDecimal(adjustmentItem["BranchStock"]), 0);
+                }
+            });
+        }
+
         private void SelectAssignmentItem(long itemId, string itemName, decimal generalStock)
         {
             if (assignmentItemId != itemId) quantity.Value = 0;
@@ -561,6 +780,12 @@ namespace PosBranch_Win.Master
                         foreach (DataRow row in stock.Rows)
                             if (reportOnly || id == 0 || itemFilter.HasValue || Convert.ToDecimal(row["AssignedStock"]) != 0 || Convert.ToDecimal(row["HeldQty"]) != 0)
                                 assigned.ImportRow(row);
+                        if (!reportOnly)
+                        {
+                            var select = new DataColumn("Select", typeof(bool)) { DefaultValue = false };
+                            assigned.Columns.Add(select);
+                            select.SetOrdinal(0);
+                        }
                         return new[]
                         {
                             stock, assigned, data.Tables[1].Copy(), Filter(data.Tables[1], "SALE"),
@@ -672,20 +897,50 @@ namespace PosBranch_Win.Master
             });
         }
 
+        private List<UltraGridRow> CheckedOrActiveItems()
+        {
+            items.PerformAction(UltraGridAction.ExitEditMode);
+            items.UpdateData();
+            var rows = items.Rows.Cast<UltraGridRow>().Where(row => row.IsDataRow && row.Cells.Exists("Select") &&
+                row.Cells["Select"].Value is bool checkedItem && checkedItem).ToList();
+            if (rows.Count == 0 && items.ActiveRow != null && items.ActiveRow.IsDataRow) rows.Add(items.ActiveRow);
+            if (rows.Count == 0) throw new InvalidOperationException("Check one or more items or select an item in the grid.");
+            return rows;
+        }
+
+        private void ChangeAssignedQty(bool add)
+        {
+            Run(() =>
+            {
+                if (!SessionContext.IsAdmin) throw new UnauthorizedAccessException("Only an administrator can change assigned stock.");
+                if (selectedId <= 0) throw new InvalidOperationException("Select a salesman first.");
+                var rows = CheckedOrActiveItems();
+                decimal qty = Convert.ToDecimal(quantity.Value);
+                if (add && qty <= 0) throw new InvalidOperationException("Enter the quantity to add.");
+                string action = add ? $"Add {qty:0.####} to each of {rows.Count} item(s)?" :
+                    $"Set remaining assigned stock to {qty:0.####} for each of {rows.Count} item(s)?";
+                if (MessageBox.Show(this, action, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                using (var repository = new SalesmanRepository())
+                    repository.ChangeAssignedQuantities(selectedId, rows.Select(row => Convert.ToInt64(row.Cells["ItemId"].Value)),
+                        qty, add, string.IsNullOrWhiteSpace(remarks.Text) ? (add ? "Added assigned quantity" : "Edited assigned quantity") : remarks.Text);
+                RefreshData();
+            });
+        }
+
         private void RemoveAssignedItem()
         {
             Run(() =>
             {
                 if (!SessionContext.IsAdmin) throw new UnauthorizedAccessException("Only an administrator can remove assigned stock.");
                 if (selectedId <= 0) throw new InvalidOperationException("Select a salesman first.");
-                long itemId = SelectedItem();
-                var row = items.ActiveRow;
-                if (Convert.ToDecimal(row.Cells["HeldQty"].Value) != 0)
-                    throw new InvalidOperationException("Release held bills before removing this item.");
-                if (MessageBox.Show(this, $"Return all remaining {row.Cells["ItemName"].Value} stock to General Stock?", Text,
+                var rows = CheckedOrActiveItems();
+                if (rows.Any(row => Convert.ToDecimal(row.Cells["HeldQty"].Value) != 0))
+                    throw new InvalidOperationException("Release held bills for the selected items before removing them.");
+                if (MessageBox.Show(this, $"Return all remaining stock for {rows.Count} selected item(s) to General Stock?", Text,
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                 using (var repository = new SalesmanRepository())
-                    repository.Transfer(selectedId, 0, itemId, 0, "Removed from salesman allocation", Guid.NewGuid(), removeAll: true);
+                    repository.ChangeAssignedQuantities(selectedId, rows.Select(row => Convert.ToInt64(row.Cells["ItemId"].Value)),
+                        0, false, "Removed from salesman allocation");
                 RefreshData();
             });
         }
@@ -707,16 +962,21 @@ namespace PosBranch_Win.Master
             Run(() =>
             {
                 if (selectedId <= 0) throw new InvalidOperationException("Select a salesman.");
-                var main = Application.OpenForms.OfType<Home>().FirstOrDefault();
-                if (main == null) return;
-                long id = SelectedItem();
-                var row = items.ActiveRow;
-                var form = new Transaction.FrmStockAdjustment();
-                form.Load += (s, e) => form.LoadSalesmanStockItem(checked((int)id), Convert.ToString(row.Cells["Barcode"].Value),
+                var rows = CheckedOrActiveItems();
+                var row = items.ActiveRow != null && rows.Contains(items.ActiveRow) ? items.ActiveRow : rows[0];
+                OpenStockAdjustment(Convert.ToInt64(row.Cells["ItemId"].Value), Convert.ToString(row.Cells["Barcode"].Value),
                     Convert.ToString(row.Cells["ItemName"].Value), Convert.ToString(row.Cells["Unit"].Value),
                     Convert.ToDecimal(row.Cells["BranchStock"].Value), selectedId);
-                main.OpenFormInTabSafe(form, $"Stock Adjustment - {name.Text} - {id}");
             });
+        }
+
+        private void OpenStockAdjustment(long id, string barcode, string description, string unit, decimal branchStock, int owner)
+        {
+            var main = Application.OpenForms.OfType<Home>().FirstOrDefault();
+            if (main == null) throw new InvalidOperationException("The main application window is unavailable.");
+            var form = new Transaction.FrmStockAdjustment();
+            form.Load += (s, e) => form.LoadSalesmanStockItem(checked((int)id), barcode, description, unit, branchStock, owner);
+            main.OpenFormInTabSafe(form, $"Stock Adjustment - {description} - {owner} - {id}");
         }
 
         private void OpenDocument(object sender, DoubleClickRowEventArgs e)
