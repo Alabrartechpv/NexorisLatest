@@ -1123,15 +1123,14 @@ namespace PosBranch_Win.Transaction
                     }
                     catch { }
                 }
-                // Lock down salesperson field (Administrators are exempt from lock)
-                bool isAdmin = string.Equals(SessionContext.UserLevel, "Administrator", StringComparison.OrdinalIgnoreCase);
+                // Allow all users to change the salesperson field
                 if (txtSalesPerson != null)
                 {
-                    txtSalesPerson.ReadOnly = !isAdmin;
+                    txtSalesPerson.ReadOnly = false;
                 }
                 if (button2 != null)
                 {
-                    button2.Enabled = isAdmin;
+                    button2.Enabled = true;
                 }
 
 
@@ -8426,12 +8425,6 @@ namespace PosBranch_Win.Transaction
         }
         private void ShowSalesPersonDialog()
         {
-            bool isAdmin = SessionContext.IsAdmin;
-            if (!isAdmin)
-            {
-                return; // Only administrators can change the salesperson
-            }
-
             if (!isItemDialogOpen && canOpenDialog &&
                 (DateTime.Now - lastDialogCloseTime).TotalMilliseconds > DIALOG_COOLDOWN_MS)
             {
