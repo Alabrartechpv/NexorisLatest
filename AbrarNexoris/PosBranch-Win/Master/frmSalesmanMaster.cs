@@ -542,7 +542,13 @@ namespace PosBranch_Win.Master
                     if (choices.Count == 0) throw new InvalidOperationException($"No {classification.ToLowerInvariant()} items are available.");
 
                     var selector = Combo(220);
-                    foreach (var choice in choices) selector.Items.Add(choice.Id, choice.Name);
+                    var groupList = new CheckedListBox
+                    {
+                        Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false,
+                        BackColor = ControlBackColor, ForeColor = ControlTextColor, BorderStyle = BorderStyle.FixedSingle
+                    };
+                    if (!byGroup)
+                        foreach (var choice in choices) selector.Items.Add(choice.Id, choice.Name);
                     data.Columns.Add(new DataColumn("Select", typeof(bool)) { DefaultValue = false });
                     var view = new DataView(data);
                     var grid = new DataGridView
@@ -578,6 +584,7 @@ namespace PosBranch_Win.Master
                         if (grid.IsCurrentCellDirty && grid.CurrentCell is DataGridViewCheckBoxCell) grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
                     };
                     AddColumn("ItemName", "Item Name", 180);
+                    if (byGroup) AddColumn("GroupName", "Group", 100);
                     AddColumn("Barcode", "Barcode", 75);
                     AddColumn("Unit", "Unit", 55);
                     AddColumn("UnitCost", "Unit Cost", 70, numeric: true);
@@ -621,16 +628,73 @@ namespace PosBranch_Win.Master
                         if (selector.Value is int id) view.RowFilter = idColumn + " = " + id;
                         else view.RowFilter = "1 = 0";
                     }
-                    selector.ValueChanged += (sender, args) => { if (grid.EndEdit()) LoadSelection(); };
-                    selector.SelectedIndex = 0;
-                    LoadSelection();
+                    var groupSearch = TextEditor(190);
+                    groupSearch.Dock = DockStyle.Top;
+                    var groupLabel = Label("Groups selected: 0");
+                    groupLabel.Dock = DockStyle.Top;
+                    if (byGroup)
+                    {
+                        var selectedGroups = new HashSet<int> { choices[0].Id };
+                        var visibleGroups = choices.ToList();
+                        bool rebuildingGroups = false;
+
+                        void LoadGroups()
+                        {
+                            view.RowFilter = selectedGroups.Count == 0 ? "1 = 0" :
+                                "GroupId IN (" + string.Join(",", selectedGroups) + ")";
+                            groupLabel.Text = $"Groups selected: {selectedGroups.Count}";
+                        }
+
+                        void FilterGroups()
+                        {
+                            string search = groupSearch.Text.Trim();
+                            visibleGroups = choices.Where(choice => choice.Name.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+                            rebuildingGroups = true;
+                            groupList.BeginUpdate();
+                            try
+                            {
+                                groupList.Items.Clear();
+                                foreach (var choice in visibleGroups)
+                                    groupList.Items.Add(choice.Name, selectedGroups.Contains(choice.Id));
+                            }
+                            finally
+                            {
+                                groupList.EndUpdate();
+                                rebuildingGroups = false;
+                            }
+                        }
+
+                        groupList.ItemCheck += (sender, args) =>
+                        {
+                            if (rebuildingGroups) return;
+                            if (!grid.EndEdit())
+                            {
+                                args.NewValue = args.CurrentValue;
+                                return;
+                            }
+                            int id = visibleGroups[args.Index].Id;
+                            if (args.NewValue == CheckState.Checked) selectedGroups.Add(id);
+                            else selectedGroups.Remove(id);
+                            LoadGroups();
+                        };
+                        groupSearch.TextChanged += (sender, args) => FilterGroups();
+                        FilterGroups();
+                        LoadGroups();
+                    }
+                    else
+                    {
+                        selector.ValueChanged += (sender, args) => { if (grid.EndEdit()) LoadSelection(); };
+                        selector.SelectedIndex = 0;
+                        LoadSelection();
+                    }
 
                     var allQty = Number(1000000000, 4, 115);
                     DataRow adjustmentItem = null;
                     var actions = Flow();
+                    if (!byGroup) actions.Controls.Add(Field(classification, selector));
                     actions.Controls.AddRange(new Control[]
                     {
-                        Field(classification, selector), Field("Quantity for each", allQty),
+                        Field("Quantity for each", allQty),
                         Button("Apply quantity", () =>
                         {
                             if (!grid.EndEdit()) return;
@@ -687,6 +751,24 @@ namespace PosBranch_Win.Master
                         Button("Cancel", () => dialog.DialogResult = DialogResult.Cancel)
                     });
                     dialog.Controls.Add(grid);
+                    if (byGroup)
+                    {
+                        var groupPanel = new Panel { Dock = DockStyle.Left, Width = 205, Padding = new Padding(5), BackColor = ActionPanelBackColor };
+                        var searchLabel = Label("Search groups");
+                        searchLabel.Dock = DockStyle.Top;
+                        groupPanel.Controls.Add(groupList);
+                        groupPanel.Controls.Add(groupLabel);
+                        groupPanel.Controls.Add(groupSearch);
+                        groupPanel.Controls.Add(searchLabel);
+                        dialog.Controls.Add(groupPanel);
+                    }
+                    else
+                    {
+                        groupList.Dispose();
+                        groupSearch.Dispose();
+                        groupLabel.Dispose();
+                    }
+                    if (byGroup) selector.Dispose();
                     dialog.Controls.Add(actions);
                     DialogResult result = dialog.ShowDialog(this);
                     if (result == DialogResult.OK) RefreshData();

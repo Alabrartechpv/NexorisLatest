@@ -32,7 +32,7 @@ namespace Repository.MasterRepositry
         {
             if (IsInstalled())
             {
-                using (var command = new SqlCommand("SELECT CASE WHEN COL_LENGTH(N'dbo.SalesmanMaster',N'CancelFlag') IS NOT NULL AND EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1 AND major_id=OBJECT_ID(N'dbo.SalesmanStockMovement') AND minor_id=0 AND name=N'IncentiveSalesValueBasis') AND OBJECT_ID(N'dbo.POS_SalesmanAssignmentItems',N'P') IS NOT NULL AND OBJECT_ID(N'dbo.POS_SalesmanSetAssignedQty',N'P') IS NOT NULL THEN 1 ELSE 0 END", Connection))
+                using (var command = new SqlCommand("SELECT CASE WHEN COL_LENGTH(N'dbo.SalesmanMaster',N'CancelFlag') IS NOT NULL AND EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1 AND major_id=OBJECT_ID(N'dbo.SalesmanStockMovement') AND minor_id=0 AND name=N'IncentiveSalesValueBasis') AND OBJECT_ID(N'dbo.POS_SalesmanAssignmentItems',N'P') IS NOT NULL AND OBJECT_ID(N'dbo.POS_SalesmanSetAssignedQty',N'P') IS NOT NULL AND OBJECT_ID(N'dbo.POS_SalesmanGroupItemReport',N'P') IS NOT NULL THEN 1 ELSE 0 END", Connection))
                     if (Convert.ToInt32(command.ExecuteScalar()) == 1) return;
             }
             if (!SessionContext.IsAdmin)
@@ -137,6 +137,27 @@ WHERE CompanyId=@CompanyId AND ISNULL(IsDelete,0)=0 ORDER BY UserName;", Connect
                 command.Parameters.AddWithValue("@ItemId", (object)itemId ?? DBNull.Value);
                 var result = new DataSet();
                 adapter.Fill(result);
+                return result;
+            }
+        }
+
+        public DataSet GroupItemReport(int salesmanId, DateTime from, DateTime to)
+        {
+            using (var command = Command("dbo.POS_SalesmanGroupItemReport"))
+            using (var adapter = new SqlDataAdapter(command))
+            {
+                command.Parameters.AddWithValue("@SalesmanId", salesmanId);
+                command.Parameters.AddWithValue("@FromDate", from.Date);
+                command.Parameters.AddWithValue("@ToDate", to.Date);
+                var result = new DataSet();
+                adapter.Fill(result);
+                result.Tables[0].TableName = "Salesmen";
+                result.Tables[1].TableName = "Groups";
+                result.Tables[2].TableName = "Items";
+                result.Relations.Add("Group details", result.Tables[0].Columns["SalesmanId"], result.Tables[1].Columns["SalesmanId"], false);
+                result.Relations.Add("Item details",
+                    new[] { result.Tables[1].Columns["SalesmanId"], result.Tables[1].Columns["GroupId"] },
+                    new[] { result.Tables[2].Columns["SalesmanId"], result.Tables[2].Columns["GroupId"] }, false);
                 return result;
             }
         }
