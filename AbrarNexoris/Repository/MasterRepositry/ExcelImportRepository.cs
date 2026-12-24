@@ -846,12 +846,13 @@ namespace Repository.MasterRepositry
                     string description = group.Key;
                     var uomRows = group.ToList();
 
-                    // Deduplicate UOMs in the group to prevent duplicate database rows
+                    // Deduplicate UOM/price variants in the group to prevent exact-duplicate database rows
                     var uniqueUoms = new List<ImportRow>();
                     var seenUoms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var row in uomRows)
                     {
-                        string uKey = $"{(row.Unit ?? "PCS").Trim()}_{row.Packing}";
+                        string unitName = string.IsNullOrWhiteSpace(row.Unit) ? "PCS" : row.Unit.Trim();
+                        string uKey = $"{unitName}_{row.Packing}_{row.RetailPrice}_{row.Cost}";
                         if (!seenUoms.Contains(uKey))
                         {
                             seenUoms.Add(uKey);

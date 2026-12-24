@@ -489,21 +489,22 @@ namespace PosBranch_Win.Utilities
                     Category = GetColVal(dr, "Category", "IM_CATEGORY"),
                     Brand = GetColVal(dr, "Brand", "IM_BRAND"),
                     Group = GetColVal(dr, "Group", "IM_GROUP"),
-                    Unit = GetColVal(dr, "Unit", "UOM", "BaseUnit"),
-                    Packing = ParseDbl(GetColVal(dr, "Packing"), 1.0),
+                    Unit = GetColVal(dr, "Unit", "IU_UOM", "IM_UOM", "UOM", "BaseUnit"),
+                    Packing = ParseDbl(GetColVal(dr, "Packing", "IU_RATE"), 1.0),
                     Cost = ParseDbl(GetColVal(dr, "Cost", "IM_UNITCOST"), 0.0),
                     RetailPrice = ParseDbl(GetColVal(dr, "RetailPrice", "IM_SALESPRICE", "SellingPrice"), 0.0),
-                    WholeSalePrice = ParseDbl(GetColVal(dr, "WholeSalePrice"), 0.0),
+                    WholeSalePrice = ParseDbl(GetColVal(dr, "WholeSalePrice", "IM_SALESPRICE2"), 0.0),
                     MRP = ParseDbl(GetColVal(dr, "MRP"), 0.0),
                     CardPrice = ParseDbl(GetColVal(dr, "CardPrice"), 0.0),
                     CreditPrice = ParseDbl(GetColVal(dr, "CreditPrice"), 0.0),
                     StaffPrice = ParseDbl(GetColVal(dr, "StaffPrice"), 0.0),
-                    MinPrice = ParseDbl(GetColVal(dr, "MinPrice"), 0.0),
+                    MinPrice = ParseDbl(GetColVal(dr, "MinPrice", "IM_MINPRICE"), 0.0),
                     OpnStk = ParseDbl(GetColVal(dr, "OpnStk", "OpeningStock"), 0.0),
                     ReOrder = ParseDbl(GetColVal(dr, "ReOrder", "IM_QTYALERT"), 0.0),
-                    TaxType = GetColVal(dr, "TaxType"),
+                    TaxType = GetColVal(dr, "TaxType", "IM_SALESTAX"),
                     TaxPer = ParseDbl(GetColVal(dr, "TaxPer"), 0.0),
                     HSNCode = GetColVal(dr, "HSNCode"),
+                    AlternativeBarcodes = GetColVal(dr, "AlternativeBarcodes", "IU_BARCODE"),
                     OrderCycleDays = (int)ParseDbl(GetColVal(dr, "OrderCycleDays"), 7),
                     BoxQty = ParseDbl(GetColVal(dr, "BoxQty"), 1.0),
                     Perishable = GetColVal(dr, "Perishable")
@@ -512,16 +513,23 @@ namespace PosBranch_Win.Utilities
                 rawRows.Add(row);
             }
 
-            var seenBarcodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenItemVariants = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var r in rawRows)
             {
                 var errs = new List<string>();
                 if (string.IsNullOrWhiteSpace(r.Barcode))
+                {
                     errs.Add("Missing Barcode.");
-                else if (!seenBarcodes.Add(r.Barcode))
-                    errs.Add($"Duplicate Barcode '{r.Barcode}' in file.");
-                else if (!isMerge && _itemImportRepo.ExistingBarcodes.Contains(r.Barcode))
-                    errs.Add($"Barcode '{r.Barcode}' already exists (Duplicate=Skip).");
+                }
+                else
+                {
+                    string unitKey = string.IsNullOrWhiteSpace(r.Unit) ? "PCS" : r.Unit.Trim();
+                    string variantKey = $"{r.Barcode.Trim()}|{unitKey}|{r.Packing}|{r.RetailPrice}|{r.Cost}";
+                    if (!seenItemVariants.Add(variantKey))
+                        errs.Add($"Duplicate Barcode/Unit/Price '{r.Barcode}' in file.");
+                    else if (!isMerge && _itemImportRepo.ExistingBarcodes.Contains(r.Barcode))
+                        errs.Add($"Barcode '{r.Barcode}' already exists (Duplicate=Skip).");
+                }
 
                 if (string.IsNullOrWhiteSpace(r.Description))
                     errs.Add("Missing Description.");
