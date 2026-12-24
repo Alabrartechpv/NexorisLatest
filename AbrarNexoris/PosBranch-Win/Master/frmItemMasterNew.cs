@@ -717,22 +717,37 @@ namespace PosBranch_Win.Master
             return int.TryParse(ultraBoxQty?.Text, out boxQuantity) && boxQuantity >= 0 ? boxQuantity : 0;
         }
 
-        private CheckBox chkBlackItem;
+        private Infragistics.Win.UltraWinEditors.UltraCheckEditor chkBlackItem;
+        private Label lblBlackItem;
 
         private void EnsureBlackItemCheckbox()
         {
             if (chkBlackItem != null || ultraIsPerishable == null || ultraIsPerishable.Parent == null)
                 return;
 
-            chkBlackItem = new CheckBox
+            lblBlackItem = new Label
             {
-                Name = "chkBlackItem",
+                Name = "lblBlackItem",
                 Text = "Black Item",
                 AutoSize = true,
-                Font = ultraIsPerishable.Font,
-                ForeColor = ultraIsPerishable.ForeColor,
+                Font = lblPerishable != null ? lblPerishable.Font : new Font("Microsoft Sans Serif", 10F, FontStyle.Regular),
+                ForeColor = lblPerishable != null ? lblPerishable.ForeColor : ultraIsPerishable.ForeColor,
                 BackColor = Color.Transparent,
-                Location = new Point(ultraIsPerishable.Right + 14, ultraIsPerishable.Top)
+                Location = new Point(ultraIsPerishable.Right + 16, lblPerishable != null ? lblPerishable.Top : ultraIsPerishable.Top + 1)
+            };
+            ultraIsPerishable.Parent.Controls.Add(lblBlackItem);
+            lblBlackItem.BringToFront();
+
+            chkBlackItem = new Infragistics.Win.UltraWinEditors.UltraCheckEditor
+            {
+                Name = "chkBlackItem",
+                Text = string.Empty,
+                Size = new Size(20, 20),
+                BackColor = Color.Transparent,
+                BackColorInternal = Color.Transparent,
+                UseFlatMode = Infragistics.Win.DefaultableBoolean.True,
+                UseOsThemes = Infragistics.Win.DefaultableBoolean.False,
+                Location = new Point(lblBlackItem.Right + 4, ultraIsPerishable.Top)
             };
             ultraIsPerishable.Parent.Controls.Add(chkBlackItem);
             chkBlackItem.BringToFront();

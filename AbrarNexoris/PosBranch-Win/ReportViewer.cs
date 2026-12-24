@@ -512,7 +512,10 @@ namespace PosBranch_Win
 
                 if (splitInfo.HasBlackItems)
                 {
-                    PrintBlackSummarySlip(BillNo, splitInfo.BillDate, splitInfo.NormalTotal, splitInfo.BlackTotal, selectedPrinter);
+                    using (PrintDocument slip = CreateBlackSummarySlip(BillNo, splitInfo, dt, selectedPrinter))
+                    {
+                        slip.Print();
+                    }
                 }
             }
             catch (TypeInitializationException tiEx)
@@ -530,7 +533,8 @@ namespace PosBranch_Win
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Error loading report: {ex.Message}\n\nReport Path: {reportPath}", "Report Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                string inner = ex.InnerException != null ? $"\nDetails: {ex.InnerException.Message}" : string.Empty;
+                MessageBox.Show($"Error loading report: {ex.Message}{inner}\n\nReport Path: {reportPath}", "Report Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
@@ -608,46 +612,83 @@ namespace PosBranch_Win
         {
             try
             {
-                // Create data source for GST Summary subreport using the stored procedure
+                // Always call _POS_GetGSTSummary so the DataTable has the exact schema expected by the subreport
                 DataTable gstData = new DataTable();
-                if (excludeBlackItems)
+                using (SqlCommand cmd = new SqlCommand("_POS_GetGSTSummary", (SqlConnection)cn.DataConnection))
                 {
-                    const string normalGstSql = @"
+                    cmd.CommandType = CommandType.StoredProcedure;
+                    cmd.Parameters.AddWithValue("@BillNo", billNo);
+                    cmd.Parameters.AddWithValue("@BranchId", SessionContext.BranchId);
+
+                    using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
+                    {
+                        adapt.Fill(gstData);
+                    }
+                }
+
+                if (excludeBlackItems && gstData.Rows.Count > 0)
+                {
+                    // Compute normal-only totals per TaxPer from SDetails
+                    var normalByTax = new Dictionary<double, double>();
+                    var allByTax = new Dictionary<double, double>();
+                    const string taxRatioSql = @"
 IF OBJECT_ID('SDetails', 'U') IS NOT NULL
 BEGIN
     SELECT
-        ISNULL(D.TaxPer, 0) AS TaxPer,
-        SUM(ISNULL(D.BaseAmount, 0)) AS TaxableAmount,
-        SUM(ISNULL(D.TaxAmt, 0)) AS TaxAmt,
-        SUM(ISNULL(D.TotalAmount, 0)) AS TotalAmount
+        ROUND(ISNULL(D.TaxPer, 0), 2) AS TaxPer,
+        SUM(ISNULL(D.TotalAmount, 0)) AS AllTotal,
+        SUM(CASE WHEN ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0 THEN ISNULL(D.TotalAmount, 0) ELSE 0 END) AS NormalTotal
     FROM SDetails D WITH (NOLOCK)
     LEFT JOIN ItemMaster IM WITH (NOLOCK) ON D.ItemId = IM.ItemId
     WHERE D.BillNo = @BillNo
       AND (@BranchId = 0 OR D.BranchID = @BranchId)
-      AND ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0
-    GROUP BY ISNULL(D.TaxPer, 0);
+    GROUP BY ROUND(ISNULL(D.TaxPer, 0), 2);
 END";
-                    using (SqlCommand cmd = new SqlCommand(normalGstSql, (SqlConnection)cn.DataConnection))
+                    using (var ratioRepository = new BaseRepostitory())
+                    using (SqlCommand cmd = new SqlCommand(taxRatioSql, (SqlConnection)ratioRepository.DataConnection))
                     {
+                        ratioRepository.DataConnection.Open();
                         cmd.Parameters.AddWithValue("@BillNo", billNo);
                         cmd.Parameters.AddWithValue("@BranchId", SessionContext.BranchId);
-                        using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
+                        using (SqlDataReader rdr = cmd.ExecuteReader())
                         {
-                            adapt.Fill(gstData);
+                            while (rdr.Read())
+                            {
+                                double tp = Math.Round(Convert.ToDouble(rdr["TaxPer"]), 2);
+                                allByTax[tp] = Convert.ToDouble(rdr["AllTotal"]);
+                                normalByTax[tp] = Convert.ToDouble(rdr["NormalTotal"]);
+                            }
                         }
                     }
-                }
-                else
-                {
-                    using (SqlCommand cmd = new SqlCommand("_POS_GetGSTSummary", (SqlConnection)cn.DataConnection))
-                    {
-                        cmd.CommandType = CommandType.StoredProcedure;
-                        cmd.Parameters.AddWithValue("@BillNo", billNo);
-                        cmd.Parameters.AddWithValue("@BranchId", SessionContext.BranchId);
 
-                        using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
+                    string taxCol = gstData.Columns.Contains("TaxPer") ? "TaxPer"
+                        : (gstData.Columns.Contains("TaxPercentage") ? "TaxPercentage" : null);
+                    if (taxCol != null)
+                    {
+                        for (int idx = gstData.Rows.Count - 1; idx >= 0; idx--)
                         {
-                            adapt.Fill(gstData);
+                            DataRow row = gstData.Rows[idx];
+                            if (row[taxCol] == DBNull.Value) continue;
+                            double tp = Math.Round(Convert.ToDouble(row[taxCol]), 2);
+                            if (!normalByTax.TryGetValue(tp, out double normTotal) || normTotal <= 0)
+                            {
+                                gstData.Rows.RemoveAt(idx);
+                                continue;
+                            }
+                            double allTotal = allByTax.TryGetValue(tp, out double at) && at > 0 ? at : normTotal;
+                            double ratio = normTotal / allTotal;
+                            if (ratio < 0.9999)
+                            {
+                                foreach (DataColumn col in gstData.Columns)
+                                {
+                                    if (string.Equals(col.ColumnName, taxCol, StringComparison.OrdinalIgnoreCase)) continue;
+                                    if (col.DataType == typeof(decimal) || col.DataType == typeof(double) || col.DataType == typeof(float))
+                                    {
+                                        if (row[col] != DBNull.Value)
+                                            row[col] = Convert.ChangeType(Convert.ToDouble(row[col]) * ratio, col.DataType);
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -713,6 +754,11 @@ END";
 
                 // Set the data source for the subreport
                 subreportDoc.SetDataSource(paymentData);
+                SetSubreportParameter(subreportDoc, "@CompanyId", SessionContext.CompanyId);
+                SetSubreportParameter(subreportDoc, "@BranchId", SessionContext.BranchId);
+                SetSubreportParameter(subreportDoc, "@FinYearId", SessionContext.FinYearId);
+                SetSubreportParameter(subreportDoc, "@BillNo", billNo);
+                SetSubreportParameter(subreportDoc, "@PaymodeId", 0);
             }
             catch (Exception)
             {
@@ -754,12 +800,12 @@ BEGIN
     WHERE D.BillNo = @BillNo
       AND (@BranchId = 0 OR D.BranchID = @BranchId);
 END";
-                using (SqlCommand cmd = new SqlCommand(sql, (SqlConnection)cn.DataConnection))
+                using (var splitRepository = new BaseRepostitory())
+                using (SqlCommand cmd = new SqlCommand(sql, (SqlConnection)splitRepository.DataConnection))
                 {
                     cmd.Parameters.AddWithValue("@BillNo", billNo);
                     cmd.Parameters.AddWithValue("@BranchId", SessionContext.BranchId);
-                    if (cn.DataConnection.State != ConnectionState.Open)
-                        cn.DataConnection.Open();
+                    splitRepository.DataConnection.Open();
 
                     using (SqlDataReader rdr = cmd.ExecuteReader())
                     {
@@ -803,24 +849,10 @@ END";
         private DataTable FilterNormalRowsForPrint(DataTable source, BillBlackSplitInfo splitInfo)
         {
             DataTable filtered = source.Clone();
-            bool hasSlNo = source.Columns.Contains("SlNO") || source.Columns.Contains("SlNo");
-            string slNoCol = source.Columns.Contains("SlNO") ? "SlNO" : "SlNo";
-            bool hasItemId = source.Columns.Contains("ItemId") || source.Columns.Contains("ItemID");
-            string itemIdCol = source.Columns.Contains("ItemId") ? "ItemId" : "ItemID";
 
             foreach (DataRow row in source.Rows)
             {
-                bool isBlackRow = false;
-                if (hasSlNo && row[slNoCol] != DBNull.Value)
-                {
-                    isBlackRow = splitInfo.BlackSlNos.Contains(Convert.ToInt32(row[slNoCol]));
-                }
-                else if (hasItemId && row[itemIdCol] != DBNull.Value)
-                {
-                    isBlackRow = splitInfo.BlackItemIds.Contains(Convert.ToInt64(row[itemIdCol]));
-                }
-
-                if (!isBlackRow)
+                if (!IsBlackBillRow(row, splitInfo))
                 {
                     DataRow newRow = filtered.NewRow();
                     newRow.ItemArray = row.ItemArray;
@@ -838,6 +870,18 @@ END";
             }
 
             return filtered;
+        }
+
+        private static bool IsBlackBillRow(DataRow row, BillBlackSplitInfo splitInfo)
+        {
+            DataColumnCollection columns = row.Table.Columns;
+            if (columns.Contains("SlNo") && row["SlNo"] != DBNull.Value)
+            {
+                return splitInfo.BlackSlNos.Contains(Convert.ToInt32(row["SlNo"]));
+            }
+
+            return columns.Contains("ItemId") && row["ItemId"] != DBNull.Value
+                && splitInfo.BlackItemIds.Contains(Convert.ToInt64(row["ItemId"]));
         }
 
         private string ResolveInvoicePrinterName()
@@ -876,58 +920,118 @@ END";
             }
         }
 
-        private void PrintBlackSummarySlip(long billNo, DateTime billDate, double normalTotal, double blackTotal, string printerName)
+        private PrintDocument CreateBlackSummarySlip(long billNo, BillBlackSplitInfo splitInfo, DataTable billRows, string printerName)
         {
-            double grandTotal = normalTotal + blackTotal;
-            using (PrintDocument pd = new PrintDocument())
-            {
-                if (!string.IsNullOrEmpty(printerName))
+            string[] headings = { "Qty", "Unit", "Unit price", "Amount" };
+            var items = billRows.AsEnumerable()
+                .Where(row => IsBlackBillRow(row, splitInfo))
+                .Select(row => new
                 {
-                    pd.PrinterSettings.PrinterName = printerName;
-                }
-
-                pd.DocumentName = $"Estimate_{billNo}";
-                pd.PrintPage += (sender, e) =>
-                {
-                    Graphics g = e.Graphics;
-                    float y = 12f;
-                    float left = 10f;
-                    float width = Math.Min(280f, e.MarginBounds.Width > 0 ? e.MarginBounds.Width : 280f);
-
-                    using (Font titleFont = new Font("Consolas", 10f, FontStyle.Bold))
-                    using (Font bodyFont = new Font("Consolas", 9.5f, FontStyle.Regular))
-                    using (Font boldFont = new Font("Consolas", 10.5f, FontStyle.Bold))
+                    Name = Convert.ToString(row["ItemName"]),
+                    Values = new[]
                     {
-                        StringFormat rightAlign = new StringFormat { Alignment = StringAlignment.Far };
-                        RectangleF lineRect = new RectangleF(left, y, width, 20f);
+                        string.Format("{0:0.####}", row["Qty"]),
+                        Convert.ToString(row["Unit"]),
+                        string.Format("{0:N2}", row["UnitPrice"]),
+                        string.Format("{0:N2}", row["TotalAmount"])
+                    }
+                })
+                .ToList();
 
-                        g.DrawString($"Bill No : {billNo}", titleFont, Brushes.Black, left, y);
-                        y += 18f;
-                        g.DrawString($"Date    : {billDate:dd-MM-yyyy hh:mm tt}", bodyFont, Brushes.Black, left, y);
-                        y += 20f;
-                        g.DrawLine(Pens.Black, left, y, left + width, y);
-                        y += 8f;
+            var document = new PrintDocument { DocumentName = $"Estimate_{billNo}" };
+            if (!string.IsNullOrEmpty(printerName))
+            {
+                document.PrinterSettings.PrinterName = printerName;
+            }
 
-                        g.DrawString("Normal Total", bodyFont, Brushes.Black, left, y);
-                        g.DrawString($"{normalTotal:N2}", bodyFont, Brushes.Black, new RectangleF(left, y, width, 18f), rightAlign);
-                        y += 20f;
+            int itemIndex = 0;
+            document.BeginPrint += (sender, e) => itemIndex = 0;
+            document.PrintPage += (sender, e) =>
+            {
+                Graphics graphics = e.Graphics;
+                RectangleF printable = e.PageSettings.PrintableArea;
+                const float left = 4f;
+                const float columnGap = 4f;
+                float width = Math.Min(printable.Width, 300f) - 2 * left;
+                float y = 6f;
 
-                        g.DrawString("Black Total", bodyFont, Brushes.Black, left, y);
-                        g.DrawString($"{blackTotal:N2}", bodyFont, Brushes.Black, new RectangleF(left, y, width, 18f), rightAlign);
-                        y += 20f;
+                using (var bodyFont = new Font("Segoe UI", 8f))
+                using (var boldFont = new Font(bodyFont, FontStyle.Bold))
+                using (var rightAlign = new StringFormat { Alignment = StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap })
+                {
+                    float lineHeight = (float)Math.Ceiling(bodyFont.GetHeight(graphics)) + 3f;
+                    var columns = new RectangleF[headings.Length];
+                    float columnRight = left + width;
+                    for (int column = headings.Length - 1; column >= 0; column--)
+                    {
+                        float columnWidth = graphics.MeasureString(headings[column], boldFont).Width;
+                        foreach (var item in items)
+                        {
+                            columnWidth = Math.Max(columnWidth, graphics.MeasureString(item.Values[column], bodyFont).Width);
+                        }
 
-                        g.DrawLine(Pens.Black, left, y, left + width, y);
-                        y += 8f;
+                        columns[column] = new RectangleF(columnRight - columnWidth, 0f, columnWidth, lineHeight);
+                        columnRight -= columnWidth + columnGap;
+                    }
+                    float nameWidth = columnRight - left;
 
-                        g.DrawString("Grand Total", boldFont, Brushes.Black, left, y);
-                        g.DrawString($"{grandTotal:N2}", boldFont, Brushes.Black, new RectangleF(left, y, width, 22f), rightAlign);
+                    graphics.DrawString($"Bill No  {billNo}", boldFont, Brushes.Black, left, y);
+                    y += lineHeight;
+                    graphics.DrawString($"Date  {splitInfo.BillDate:dd-MM-yyyy hh:mm tt}", bodyFont, Brushes.Black, left, y);
+                    y += lineHeight + 4f;
+                    graphics.DrawString("Item", boldFont, Brushes.Black, left, y);
+                    DrawSlipColumns(graphics, boldFont, rightAlign, headings, columns, y);
+                    y += lineHeight;
+                    graphics.DrawLine(Pens.Black, left, y, left + width, y);
+                    y += 4f;
+
+                    float itemBottom = printable.Height - 3 * lineHeight - 14f;
+                    int firstItemOnPage = itemIndex;
+                    while (itemIndex < items.Count)
+                    {
+                        var item = items[itemIndex];
+                        float rowHeight = Math.Max(lineHeight,
+                            graphics.MeasureString(item.Name, bodyFont, new SizeF(nameWidth, float.MaxValue)).Height + 3f);
+                        if (itemIndex > firstItemOnPage && y + rowHeight > itemBottom)
+                        {
+                            e.HasMorePages = true;
+                            return;
+                        }
+
+                        rowHeight = Math.Min(rowHeight, Math.Max(lineHeight, itemBottom - y));
+                        graphics.DrawString(item.Name, bodyFont, Brushes.Black, new RectangleF(left, y, nameWidth, rowHeight));
+                        DrawSlipColumns(graphics, bodyFont, rightAlign, item.Values, columns, y);
+                        y += rowHeight;
+                        itemIndex++;
                     }
 
-                    e.HasMorePages = false;
-                };
+                    graphics.DrawLine(Pens.Black, left, y, left + width, y);
+                    y += 4f;
+                    DrawSlipTotal(graphics, bodyFont, rightAlign, "Normal Total", splitInfo.NormalTotal, new RectangleF(left, y, width, lineHeight));
+                    y += lineHeight;
+                    DrawSlipTotal(graphics, bodyFont, rightAlign, "Black Total", splitInfo.BlackTotal, new RectangleF(left, y, width, lineHeight));
+                    y += lineHeight;
+                    DrawSlipTotal(graphics, boldFont, rightAlign, "Grand Total", splitInfo.NormalTotal + splitInfo.BlackTotal, new RectangleF(left, y, width, lineHeight));
+                }
+            };
 
-                pd.Print();
+            return document;
+        }
+
+        private static void DrawSlipColumns(Graphics graphics, Font font, StringFormat alignment, string[] values, RectangleF[] columns, float y)
+        {
+            for (int column = 0; column < columns.Length; column++)
+            {
+                RectangleF bounds = columns[column];
+                bounds.Y = y;
+                graphics.DrawString(values[column], font, Brushes.Black, bounds, alignment);
             }
+        }
+
+        private static void DrawSlipTotal(Graphics graphics, Font font, StringFormat rightAlign, string text, double amount, RectangleF bounds)
+        {
+            graphics.DrawString(text, font, Brushes.Black, bounds.Location);
+            graphics.DrawString($"{amount:N2}", font, Brushes.Black, bounds, rightAlign);
         }
 
         /// <summary>

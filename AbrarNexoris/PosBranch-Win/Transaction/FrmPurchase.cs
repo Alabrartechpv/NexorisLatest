@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -9062,18 +9062,17 @@ namespace PosBranch_Win.Transaction
         }
 
         private Label lblVendorBalance;
+        private Dictionary<int, decimal> _vendorBalancesCache = new Dictionary<int, decimal>();
 
         private void InitializeVendorBalanceIndicator()
         {
             if (CmboVendor == null || ultraPanel1 == null || lblVendorBalance != null) return;
 
-            int badgeWidth = 190;
-            int arrowWidth = 22;
+            int badgeWidth = 205;
 
             lblVendorBalance = new Label
             {
                 Name = "lblVendorBalance",
-                Location = new Point(CmboVendor.Right - badgeWidth - arrowWidth, CmboVendor.Top + 2),
                 Size = new Size(badgeWidth, Math.Max(CmboVendor.Height - 4, 17)),
                 Text = string.Empty,
                 TextAlign = ContentAlignment.MiddleRight,
@@ -9081,12 +9080,96 @@ namespace PosBranch_Win.Transaction
                 BackColor = Color.White,
                 ForeColor = Color.FromArgb(71, 85, 105),
                 BorderStyle = BorderStyle.None,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Visible = false
             };
             lblVendorBalance.Click += (s, e) => CmboVendor?.Focus();
             ultraPanel1.ClientArea.Controls.Add(lblVendorBalance);
+            PositionVendorBalanceBadge();
+            CmboVendor.Resize += (s, e) => PositionVendorBalanceBadge();
+            CmboVendor.LocationChanged += (s, e) => PositionVendorBalanceBadge();
+            CmboVendor.BeforeDropDown += (s, e) => RefreshVendorBalancesCache();
+            CmboVendor.DrawFilter = new VendorBalanceDrawFilter(this);
             lblVendorBalance.BringToFront();
+        }
+
+        private void PositionVendorBalanceBadge()
+        {
+            if (lblVendorBalance == null || CmboVendor == null) return;
+            int arrowWidth = 26;
+            lblVendorBalance.Location = new Point(CmboVendor.Right - lblVendorBalance.Width - arrowWidth, CmboVendor.Top + 2);
+            lblVendorBalance.Height = Math.Max(CmboVendor.Height - 4, 17);
+            lblVendorBalance.BringToFront();
+        }
+
+        private void RefreshVendorBalancesCache()
+        {
+            try
+            {
+                var ledgerRepo = new Repository.Accounts.LedgerRepository();
+                var balances = ledgerRepo.GetLedgerBalances(SessionContext.CompanyId, GetBranchId(), SessionContext.FinYearId, DateTime.Now);
+                _vendorBalancesCache = balances ?? new Dictionary<int, decimal>();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Error refreshing vendor balances cache: {ex.Message}");
+            }
+        }
+
+        private sealed class VendorBalanceDrawFilter : Infragistics.Win.IUIElementDrawFilter
+        {
+            private readonly FrmPurchase _owner;
+            public VendorBalanceDrawFilter(FrmPurchase owner) => _owner = owner;
+
+            public Infragistics.Win.DrawPhase GetPhasesToFilter(ref Infragistics.Win.UIElementDrawParams drawParams)
+            {
+                return drawParams.Element is Infragistics.Win.ValueListItemUIElement
+                    ? Infragistics.Win.DrawPhase.AfterDrawElement
+                    : Infragistics.Win.DrawPhase.None;
+            }
+
+            public bool DrawElement(Infragistics.Win.DrawPhase drawPhase, ref Infragistics.Win.UIElementDrawParams drawParams)
+            {
+                if (drawPhase == Infragistics.Win.DrawPhase.AfterDrawElement &&
+                    drawParams.Element is Infragistics.Win.ValueListItemUIElement itemUI &&
+                    itemUI.ValueListItem?.DataValue != null &&
+                    int.TryParse(itemUI.ValueListItem.DataValue.ToString(), out int ledgerId))
+                {
+                    decimal balance = 0m;
+                    _owner._vendorBalancesCache?.TryGetValue(ledgerId, out balance);
+
+                    string text;
+                    Color color;
+                    if (balance < 0m)
+                    {
+                        text = $"Payable: ₹ {Math.Abs(balance):N2} (Cr)";
+                        color = Color.FromArgb(180, 28, 28);
+                    }
+                    else if (balance > 0m)
+                    {
+                        text = $"Advance: ₹ {balance:N2} (Dr)";
+                        color = Color.FromArgb(27, 94, 32);
+                    }
+                    else
+                    {
+                        text = "Bal: ₹ 0.00";
+                        color = Color.FromArgb(100, 116, 139);
+                    }
+
+                    Rectangle rect = itemUI.RectInsideBorders;
+                    rect.Width = Math.Max(0, rect.Width - 8);
+                    using (var font = new Font("Segoe UI", 8.5F, FontStyle.Bold))
+                    {
+                        TextRenderer.DrawText(
+                            drawParams.Graphics,
+                            text,
+                            font,
+                            rect,
+                            color,
+                            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                    }
+                }
+                return false;
+            }
         }
 
         private void UpdateVendorBalanceDisplay()
