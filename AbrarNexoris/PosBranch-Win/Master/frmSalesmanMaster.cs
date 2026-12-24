@@ -64,6 +64,8 @@ namespace PosBranch_Win.Master
         private const string SoldDetails = "Sold Quantity by Item";
         private const string NetSalesDetails = "Net Sales by Item";
         private UltraLabel[] itemStockTiles = Array.Empty<UltraLabel>();
+        private UltraGrid highlightedGrid;
+        private Action restoreDashboardHighlight;
         private readonly UltraLabel totals = new UltraLabel { Height = 30, Padding = new Size(8, 4), Font = new Font("Tahoma", 9, FontStyle.Bold) };
         private DataTable people;
         private int selectedId;
@@ -82,6 +84,15 @@ namespace PosBranch_Win.Master
             Text = reportOnly ? "Salesman Stock Report" : "Salesman Master";
             BackColor = Color.FromArgb(214, 230, 240);
             Font = new Font("Tahoma", 9);
+            KeyPreview = true;
+            KeyDown += (sender, args) =>
+            {
+                if (TryFocusGridForArrow(args.KeyData))
+                {
+                    args.Handled = true;
+                    args.SuppressKeyPress = true;
+                }
+            };
             tabs.UseAppStyling = false;
             tabs.UseOsThemes = DefaultableBoolean.False;
             tabs.Appearance.BackColor = BackColor;
@@ -299,6 +310,52 @@ namespace PosBranch_Win.Master
 
         private static UltraGrid Grid() => new UltraGrid { Dock = DockStyle.Fill };
 
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            return TryFocusGridForArrow(keyData) || base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private bool TryFocusGridForArrow(Keys keyData)
+        {
+            if (keyData != Keys.Up && keyData != Keys.Down && keyData != Keys.Left && keyData != Keys.Right)
+                return false;
+            if (reportLoading || !tabs.Enabled || tabs.SelectedTab == null) return false;
+
+            var page = tabs.SelectedTab.TabPage;
+            var grid = gridThemes.Keys.FirstOrDefault(candidate => page.Contains(candidate));
+            if (grid == null || !grid.CanFocus || grid.ContainsFocus) return false;
+
+            // Arrow keys retain their normal editing behavior when an input editor owns focus.
+            Control focused = FindFocusedControl(this);
+            for (Control control = focused; control != null && control != this; control = control.Parent)
+            {
+                if (control is UltraTextEditor || control is UltraNumericEditor || control is UltraDateTimeEditor ||
+                    control is UltraComboEditor || control is TextBoxBase || control is ComboBox)
+                    return false;
+            }
+
+            grid.Focus();
+            if (grid.ActiveRow == null || !grid.ActiveRow.IsDataRow || grid.ActiveRow.Hidden || grid.ActiveRow.IsFilteredOut)
+            {
+                var visible = grid.Rows.Cast<UltraGridRow>().Where(candidate => candidate.IsDataRow && !candidate.Hidden && !candidate.IsFilteredOut);
+                var row = keyData == Keys.Up ? visible.LastOrDefault() : visible.FirstOrDefault();
+                if (row != null)
+                {
+                    row.Activate();
+                    grid.ActiveRowScrollRegion?.ScrollRowIntoView(row);
+                }
+            }
+            return grid.ContainsFocus;
+        }
+
+        private static Control FindFocusedControl(Control root)
+        {
+            if (root.Focused) return root;
+            foreach (Control child in root.Controls)
+                if (child.ContainsFocus) return FindFocusedControl(child);
+            return null;
+        }
+
         private Control GridPanel(UltraGrid grid, string key)
         {
             var panel = new Panel { Dock = DockStyle.Fill, BackColor = BackColor };
@@ -307,7 +364,7 @@ namespace PosBranch_Win.Master
             footer.Appearance.BorderColor = GridFooterBorder;
             var theme = new FinancialReportGrid(this, grid, footer, () => Text + "_" + key,
                 "StockValue", "AssignedQty", "SoldQty", "ReturnedQty", "AdjustmentQty", "AssignedStock",
-                "HeldQty", "AvailableQty", "StockIn", "StockOut", "SalesValue", "ReturnValue", "NetSales", "NetQty", "CostValue", "Profit", "Commission", "Incentive");
+                "HeldQty", "AvailableQty", "StockIn", "StockOut", "SalesValue", "TaxAmt", "TotalSales", "ReturnValue", "NetSales", "NetQty", "CostValue", "Profit", "Commission", "Incentive");
             gridThemes.Add(grid, theme);
             theme.Initialize();
             grid.BackColor = BackColor;
@@ -322,6 +379,10 @@ namespace PosBranch_Win.Master
                 foreach (UltraGridColumn column in band.Columns)
                 {
                     string caption = System.Text.RegularExpressions.Regex.Replace(column.Key, "(?<=[a-z])(?=[A-Z])", " ");
+                    if (column.Key == "TargetAchievement") caption = "Target Achievement %";
+                    if (column.Key == "TaxPercent") caption = "Tax %";
+                    if (column.Key == "TaxAmt") caption = "Tax Amount";
+                    if (column.Key == "TotalSales") caption = "Total Sales (Incl. Tax)";
                     if (grid == dashboardDetailGrid)
                     {
                         if (column.Key == "ItemId" || column.Key == "FinYearId" || column.Key == "SourceType")
@@ -382,6 +443,7 @@ namespace PosBranch_Win.Master
 
         private void BindGrid(UltraGrid grid, object data)
         {
+            if (highlightedGrid == grid) ClearDashboardHighlight();
             if (gridThemes.TryGetValue(grid, out FinancialReportGrid theme)) theme.BindData(data);
             else grid.DataSource = data;
         }
@@ -921,6 +983,11 @@ namespace PosBranch_Win.Master
                 BindGrid(sales, tables[3]);
                 BindGrid(returns, tables[4]);
                 BindGrid(adjustments, tables[5]);
+                if (Convert.ToDecimal(target.Value) > 0)
+                {
+                    tables[6].Columns.Add("TargetAchievement", typeof(decimal));
+                    tables[6].Rows[0]["TargetAchievement"] = Convert.ToDecimal(tables[6].Rows[0]["NetSales"]) * 100 / Convert.ToDecimal(target.Value);
+                }
                 BindGrid(earnings, tables[6]);
                 BindGrid(settlements, tables[7]);
                 if (itemFilter.HasValue) BindGrid(allocation, tables[8]);
@@ -959,7 +1026,7 @@ namespace PosBranch_Win.Master
         {
             foreach (Control control in dashboard.Controls.Cast<Control>().ToArray()) control.Dispose();
             decimal Total(string column) => stock.AsEnumerable().Sum(row => row.IsNull(column) ? 0m : Convert.ToDecimal(row[column]));
-            void Tile(string caption, decimal value, string tab, Action openDetail = null)
+            void Tile(string caption, decimal value, Action openDetail)
             {
                 var button = new UltraButton
                 {
@@ -967,27 +1034,25 @@ namespace PosBranch_Win.Master
                     Font = new Font("Tahoma", 10, FontStyle.Bold)
                 };
                 StyleClassicButton(button);
-                button.Click += (sender, args) =>
-                {
-                    if (openDetail != null) openDetail();
-                    else tabs.SelectedTab = tabs.Tabs[tab];
-                };
+                button.Click += (sender, args) => Run(openDetail);
                 dashboard.Controls.Add(button);
             }
-            Tile("Assigned Stock Value", Total("StockValue"), "Assigned Items");
-            Tile("Assigned Quantity", Total("AssignedQty"), "Stock Activity");
-            Tile("Available Quantity", Total("AvailableQty"), "Assigned Items");
+            Tile("Assigned Stock Value", Total("StockValue"), () => HighlightMetric("Assigned Items", items, "StockValue"));
+            Tile("Assigned Quantity", Total("AssignedQty"), () => HighlightMetric("Stock Activity", activity, "StockIn",
+                row => Convert.ToString(row.Cells["SourceType"].Value) == "TRANSFER" && Convert.ToDecimal(row.Cells["StockIn"].Value) > 0));
+            Tile("Available Quantity", Total("AvailableQty"), () => HighlightMetric("Assigned Items", items, "AvailableQty"));
             Tile("Held Quantity", dashboardDetails[HeldDetails].AsEnumerable().Sum(row => row.Field<decimal>("HeldQty")),
-                null, () => ShowDashboardDetail(HeldDetails));
+                () => ShowDashboardDetail(HeldDetails, "HeldQty"));
             Tile("Sold Quantity", dashboardDetails[SoldDetails].AsEnumerable().Sum(row => row.Field<decimal>("SoldQty")),
-                null, () => ShowDashboardDetail(SoldDetails));
-            Tile("Stock Adjustments", Total("AdjustmentQty"), "Adjustments");
-            Tile("Net Sales", Convert.ToDecimal(summary["NetSales"]), null, () => ShowDashboardDetail(NetSalesDetails));
-            Tile("Gross Profit", Convert.ToDecimal(summary["GrossProfit"]), "Commission & Incentives");
-            Tile("Commission", Convert.ToDecimal(summary["Commission"]), "Commission & Incentives");
-            Tile("Incentive", Convert.ToDecimal(summary["Incentive"]), "Commission & Incentives");
+                () => ShowDashboardDetail(SoldDetails, "SoldQty"));
+            Tile("Stock Adjustments", Total("AdjustmentQty"), () => HighlightMetric("Adjustments", adjustments, "AdjustmentQty"));
+            Tile("Net Sales", Convert.ToDecimal(summary["NetSales"]), () => ShowDashboardDetail(NetSalesDetails, "NetSales"));
+            Tile("Gross Profit", Convert.ToDecimal(summary["GrossProfit"]), () => HighlightMetric("Commission & Incentives", earnings, "GrossProfit"));
+            Tile("Commission", Convert.ToDecimal(summary["Commission"]), () => HighlightMetric("Commission & Incentives", earnings, "Commission"));
+            Tile("Incentive", Convert.ToDecimal(summary["Incentive"]), () => HighlightMetric("Commission & Incentives", earnings, "Incentive"));
             if (Convert.ToDecimal(target.Value) > 0)
-                Tile("Target Achievement %", Convert.ToDecimal(summary["NetSales"]) * 100 / Convert.ToDecimal(target.Value), "Sales");
+                Tile("Target Achievement %", Convert.ToDecimal(summary["NetSales"]) * 100 / Convert.ToDecimal(target.Value),
+                    () => HighlightMetric("Commission & Incentives", earnings, "TargetAchievement"));
             itemStockTiles = new UltraLabel[3];
             for (int index = 0; index < itemStockTiles.Length; index++)
             {
@@ -1003,6 +1068,9 @@ namespace PosBranch_Win.Master
                 tile.Appearance.ForeColor = ButtonTextBlue;
                 tile.Appearance.TextHAlign = HAlign.Center;
                 tile.Appearance.TextVAlign = VAlign.Middle;
+                int tileIndex = index;
+                tile.Cursor = Cursors.Hand;
+                tile.Click += (sender, args) => Run(() => HighlightSelectedItemMetric(tileIndex));
                 itemStockTiles[index] = tile;
                 dashboard.Controls.Add(tile);
             }
@@ -1013,7 +1081,7 @@ namespace PosBranch_Win.Master
             UpdateItemStockTiles(moving.ActiveRow);
         }
 
-        private void ShowDashboardDetail(string title)
+        private void ShowDashboardDetail(string title, string columnKey, Func<UltraGridRow, bool> match = null)
         {
             if (dashboardDetails == null || !dashboardDetails.TryGetValue(title, out DataTable data)) return;
             gridThemes[dashboardDetailGrid].ClearFilters();
@@ -1021,6 +1089,103 @@ namespace PosBranch_Win.Master
             dashboardDetailTab.Text = title;
             dashboardDetailTab.Visible = true;
             tabs.SelectedTab = dashboardDetailTab;
+            HighlightGridCells(dashboardDetailGrid, columnKey, match);
+        }
+
+        private void HighlightSelectedItemMetric(int tileIndex)
+        {
+            var row = moving.ActiveRow;
+            if (row?.IsDataRow != true) return;
+            long itemId = Convert.ToInt64(row.Cells["ItemId"].Value);
+            bool MatchItem(UltraGridRow candidate) => Convert.ToInt64(candidate.Cells["ItemId"].Value) == itemId;
+            if (tileIndex == 1 && dashboardDetails[SoldDetails].AsEnumerable().Any(item => item.Field<long>("ItemId") == itemId))
+            {
+                ShowDashboardDetail(SoldDetails, "SoldQty", MatchItem);
+                return;
+            }
+            string columnKey = tileIndex == 0 ? "AssignedQty" : tileIndex == 1 ? "SoldQty" : "AssignedStock";
+            if (items.Rows.Cast<UltraGridRow>().Any(candidate => candidate.IsDataRow && MatchItem(candidate)))
+                HighlightMetric("Assigned Items", items, columnKey, MatchItem);
+            else
+                HighlightMetric("Dashboard", moving, columnKey, MatchItem);
+        }
+
+        private void HighlightMetric(string tab, UltraGrid grid, string columnKey, Func<UltraGridRow, bool> match = null)
+        {
+            tabs.SelectedTab = tabs.Tabs[tab];
+            HighlightGridCells(grid, columnKey, match);
+        }
+
+        private void ClearDashboardHighlight()
+        {
+            restoreDashboardHighlight?.Invoke();
+            restoreDashboardHighlight = null;
+            highlightedGrid = null;
+        }
+
+        private void HighlightGridCells(UltraGrid grid, string columnKey, Func<UltraGridRow, bool> match)
+        {
+            ClearDashboardHighlight();
+            if (grid.DisplayLayout.Bands.Count == 0 || !grid.DisplayLayout.Bands[0].Columns.Exists(columnKey)) return;
+            var column = grid.DisplayLayout.Bands[0].Columns[columnKey];
+            column.Hidden = false;
+            var rows = grid.Rows.Cast<UltraGridRow>().Where(row => row.IsDataRow && !row.IsFilteredOut && !row.Hidden &&
+                (match == null || match(row))).ToList();
+            if (rows.Count == 0 && match != null)
+            {
+                gridThemes[grid].ClearFilters();
+                rows = grid.Rows.Cast<UltraGridRow>().Where(row => row.IsDataRow && !row.IsFilteredOut && !row.Hidden && match(row)).ToList();
+            }
+
+            var header = column.Header.Appearance;
+            var headerColor = header.BackColor;
+            var headerColor2 = header.BackColor2;
+            var headerText = header.ForeColor;
+            var saved = new List<(UltraGridCell Cell, Color Back, Color Fore, DefaultableBoolean Bold, Color ActiveBack, Color ActiveFore, DefaultableBoolean ActiveBold)>();
+            grid.BeginUpdate();
+            try
+            {
+                header.BackColor = header.BackColor2 = Color.Goldenrod;
+                header.ForeColor = Color.Black;
+                foreach (var row in rows)
+                {
+                    var cell = row.Cells[columnKey];
+                    saved.Add((cell, cell.Appearance.BackColor, cell.Appearance.ForeColor, cell.Appearance.FontData.Bold,
+                        cell.ActiveAppearance.BackColor, cell.ActiveAppearance.ForeColor, cell.ActiveAppearance.FontData.Bold));
+                    cell.Appearance.BackColor = Color.LemonChiffon;
+                    cell.Appearance.ForeColor = Color.DarkBlue;
+                    cell.Appearance.FontData.Bold = DefaultableBoolean.True;
+                    cell.ActiveAppearance.BackColor = Color.Gold;
+                    cell.ActiveAppearance.ForeColor = Color.DarkBlue;
+                    cell.ActiveAppearance.FontData.Bold = DefaultableBoolean.True;
+                }
+                grid.Selected.Rows.Clear();
+                if (rows.Count > 0)
+                {
+                    rows[0].Activate();
+                    rows[0].Cells[columnKey].Activate();
+                    grid.ActiveRowScrollRegion?.ScrollRowIntoView(rows[0]);
+                }
+                grid.ActiveColScrollRegion?.ScrollColIntoView(column);
+            }
+            finally { grid.EndUpdate(); }
+            highlightedGrid = grid;
+            restoreDashboardHighlight = () =>
+            {
+                if (grid.IsDisposed) return;
+                header.BackColor = headerColor;
+                header.BackColor2 = headerColor2;
+                header.ForeColor = headerText;
+                foreach (var entry in saved)
+                {
+                    entry.Cell.Appearance.BackColor = entry.Back;
+                    entry.Cell.Appearance.ForeColor = entry.Fore;
+                    entry.Cell.Appearance.FontData.Bold = entry.Bold;
+                    entry.Cell.ActiveAppearance.BackColor = entry.ActiveBack;
+                    entry.Cell.ActiveAppearance.ForeColor = entry.ActiveFore;
+                    entry.Cell.ActiveAppearance.FontData.Bold = entry.ActiveBold;
+                }
+            };
         }
 
         private static DataTable BuildItemSalesDetails(DataTable movements, bool net)
@@ -1087,6 +1252,7 @@ namespace PosBranch_Win.Master
         {
             var result = table.Clone();
             foreach (DataRow row in table.Select("SourceType = '" + kind + "'")) result.ImportRow(row);
+            if (kind == "ADJUSTMENT") result.Columns.Add("AdjustmentQty", typeof(decimal), "StockIn - StockOut");
             return result;
         }
 
