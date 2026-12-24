@@ -57,6 +57,13 @@ namespace PosBranch_Win.Master
         private readonly Dictionary<UltraGrid, FinancialReportGrid> gridThemes = new Dictionary<UltraGrid, FinancialReportGrid>();
         private readonly FlowLayoutPanel dashboard = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
         private readonly UltraGrid moving = Grid();
+        private readonly UltraGrid dashboardDetailGrid = Grid();
+        private readonly UltraTab dashboardDetailTab;
+        private Dictionary<string, DataTable> dashboardDetails;
+        private const string HeldDetails = "Held Quantity";
+        private const string SoldDetails = "Sold Quantity by Item";
+        private const string NetSalesDetails = "Net Sales by Item";
+        private UltraLabel[] itemStockTiles = Array.Empty<UltraLabel>();
         private readonly UltraLabel totals = new UltraLabel { Height = 30, Padding = new Size(8, 4), Font = new Font("Tahoma", 9, FontStyle.Bold) };
         private DataTable people;
         private int selectedId;
@@ -105,6 +112,14 @@ namespace PosBranch_Win.Master
             dashboardPage.Controls.Add(GridPanel(moving, "Dashboard"));
             dashboardPage.Controls.Add(dashboard);
             AddTab(tabs, "Dashboard", dashboardPage);
+            AddTab(tabs, "Dashboard Details", dashboardDetailGrid);
+            dashboardDetailTab = tabs.Tabs["Dashboard Details"];
+            dashboardDetailTab.Visible = false;
+            dashboardDetailGrid.DoubleClickRow += (sender, args) =>
+            {
+                if (args.Row?.IsDataRow == true && args.Row.Cells.Exists("SourceType"))
+                    OpenDocument(sender, args);
+            };
             var stockPanel = new Panel { Dock = DockStyle.Fill };
             var transfer = Flow();
             assignmentItem.ReadOnly = true;
@@ -116,7 +131,7 @@ namespace PosBranch_Win.Master
                 categoryButton,
                 Field("Transfer to", destination), Field("Remarks", remarks),
                 Button("Transfer / return", () => Transfer(selectedId, SelectedAccount(destination))), Button("Remove Item", RemoveAssignedItem), Button("Edit Qty", () => ChangeAssignedQty(false)),
-                Button("Add Qty", () => ChangeAssignedQty(true)), Button("STOCK ADJUSTMENT", OpenAdjustment), Button("Record physical count", RecordCount) });
+                Button("Add Qty", () => ChangeAssignedQty(true)), Button("STOCK ADJUSTMENT", OpenAdjustment), Button("Record physical count", RecordCount), Button("Go to Purchase", GoToPurchase) });
             transfer.SetFlowBreak(categoryButton, true);
             stockPanel.Controls.Add(GridPanel(items, "AssignedItems"));
             if (!reportOnly) stockPanel.Controls.Add(transfer);
@@ -166,6 +181,9 @@ namespace PosBranch_Win.Master
                 using (var repository = new SalesmanRepository()) repository.EnsureInstalled();
                 LoadPeople();
             });
+            moving.AfterRowActivate += (s, e) => UpdateItemStockTiles(moving.ActiveRow);
+            moving.ClickCell += (s, e) => UpdateItemStockTiles(e.Cell.Row);
+            moving.AfterRowFilterChanged += (s, e) => UpdateItemStockTiles(moving.ActiveRow);
             items.AfterRowActivate += (s, e) =>
             {
                 if (items.ActiveRow == null || !items.ActiveRow.IsDataRow) return;
@@ -289,7 +307,7 @@ namespace PosBranch_Win.Master
             footer.Appearance.BorderColor = GridFooterBorder;
             var theme = new FinancialReportGrid(this, grid, footer, () => Text + "_" + key,
                 "StockValue", "AssignedQty", "SoldQty", "ReturnedQty", "AdjustmentQty", "AssignedStock",
-                "HeldQty", "AvailableQty", "StockIn", "StockOut", "SalesValue", "CostValue", "Profit", "Commission", "Incentive");
+                "HeldQty", "AvailableQty", "StockIn", "StockOut", "SalesValue", "ReturnValue", "NetSales", "NetQty", "CostValue", "Profit", "Commission", "Incentive");
             gridThemes.Add(grid, theme);
             theme.Initialize();
             grid.BackColor = BackColor;
@@ -304,12 +322,24 @@ namespace PosBranch_Win.Master
                 foreach (UltraGridColumn column in band.Columns)
                 {
                     string caption = System.Text.RegularExpressions.Regex.Replace(column.Key, "(?<=[a-z])(?=[A-Z])", " ");
+                    if (grid == dashboardDetailGrid)
+                    {
+                        if (column.Key == "ItemId" || column.Key == "FinYearId" || column.Key == "SourceType")
+                        {
+                            column.Hidden = true;
+                            column.ExcludeFromColumnChooser = ExcludeFromColumnChooser.True;
+                            continue;
+                        }
+                        if (column.Key == "DocumentId") caption = "Held Bill No";
+                        if (column.Key == "AverageUnitPrice") caption = "Avg Sale Price";
+                    }
                     bool numeric = column.DataType == typeof(decimal) || column.DataType == typeof(double) || column.DataType == typeof(int) || column.DataType == typeof(long);
                     int width = column.Key == "ItemName" || column.Key == "Reason" || column.Key == "Remarks" ? 200
                         : column.Key == "Unit" ? 70 : column.Key == "Barcode" ? 115
                         : column.Key.EndsWith("Id", StringComparison.OrdinalIgnoreCase) ? 80 : numeric ? 108 : 145;
                     theme.ConfigureGridColumn(band, column.Key, caption, width,
-                        column.DataType == typeof(decimal) || column.DataType == typeof(double) ? "0.####" : null,
+                        column.DataType == typeof(decimal) || column.DataType == typeof(double) ? "0.####" :
+                        column.Key == "HeldOn" ? "dd-MMM-yyyy HH:mm" : null,
                         numeric ? HAlign.Right : HAlign.Left, column.Header.VisiblePosition);
                 }
                 theme.ApplySavedLayout();
@@ -447,7 +477,9 @@ namespace PosBranch_Win.Master
             name.Text = string.Empty; phone.Text = string.Empty; linkedUser.Value = 0;
             joined.Value = DateTime.Today; commission.Value = 0; incentive.Value = 0; target.Value = 0; active.Checked = true;
             if (!reportOnly) name.Focus();
-            foreach (var grid in new[] { items, activity, sales, returns, adjustments, earnings, settlements, rules, allocation, moving }) BindGrid(grid, null);
+            foreach (var grid in new[] { items, activity, sales, returns, adjustments, earnings, settlements, rules, allocation, moving, dashboardDetailGrid }) BindGrid(grid, null);
+            dashboardDetails = null;
+            dashboardDetailTab.Visible = false;
             foreach (Control control in dashboard.Controls.Cast<Control>().ToArray()) control.Dispose();
             ClearAssignmentItem();
             remarks.Text = string.Empty;
@@ -838,6 +870,8 @@ namespace PosBranch_Win.Master
                 ++reportVersion;
                 reportLoading = false;
                 foreach (var grid in gridThemes.Keys) BindGrid(grid, null);
+                dashboardDetails = null;
+                dashboardDetailTab.Visible = false;
                 foreach (Control control in dashboard.Controls.Cast<Control>().ToArray()) control.Dispose();
                 ClearAssignmentItem();
                 tabs.Enabled = true;
@@ -855,7 +889,7 @@ namespace PosBranch_Win.Master
                 var tables = await Task.Run(() =>
                 {
                     using (var repository = new SalesmanRepository())
-                    using (DataSet data = repository.Report(id, start, end, itemFilter))
+                    using (DataSet data = repository.Report(id, start, end, itemFilter, includeHeldDetails: true))
                     {
                         var stock = data.Tables[0].Copy();
                         var assigned = stock.Clone();
@@ -873,7 +907,8 @@ namespace PosBranch_Win.Master
                             stock, assigned, data.Tables[1].Copy(), Filter(data.Tables[1], "SALE"),
                             Filter(data.Tables[1], "RETURN"), Filter(data.Tables[1], "ADJUSTMENT"),
                             data.Tables[2].Copy(), data.Tables[3].Copy(), data.Tables[4].Copy(),
-                            !reportOnly && id > 0 ? repository.Rules(id) : new DataTable()
+                            !reportOnly && id > 0 ? repository.Rules(id) : new DataTable(),
+                            data.Tables[5].Copy(), BuildItemSalesDetails(data.Tables[1], false), BuildItemSalesDetails(data.Tables[1], true)
                         };
                     }
                 });
@@ -891,13 +926,21 @@ namespace PosBranch_Win.Master
                 if (itemFilter.HasValue) BindGrid(allocation, tables[8]);
                 if (!reportOnly) BindGrid(rules, tables[9]);
                 DataRow summary = tables[6].Rows[0];
+                dashboardDetails = new Dictionary<string, DataTable>
+                {
+                    [HeldDetails] = tables[10], [SoldDetails] = tables[11], [NetSalesDetails] = tables[12]
+                };
                 BindDashboard(tables[0], summary);
+                if (dashboardDetailTab.Visible && dashboardDetails.ContainsKey(dashboardDetailTab.Text))
+                    BindGrid(dashboardDetailGrid, dashboardDetails[dashboardDetailTab.Text]);
                 totals.Text = $"Stock Value  {tables[0].Compute("SUM(StockValue)", ""):N2}     Net Sales  {summary["NetSales"]:N2}     Profit  {summary["GrossProfit"]:N2}     Commission  {summary["Commission"]:N2}     Incentive  {summary["Incentive"]:N2}";
             }
             catch (Exception ex)
             {
                 if (IsDisposed || Disposing || version != reportVersion) return;
                 foreach (var grid in gridThemes.Keys) BindGrid(grid, null);
+                dashboardDetails = null;
+                dashboardDetailTab.Visible = false;
                 foreach (Control control in dashboard.Controls.Cast<Control>().ToArray()) control.Dispose();
                 totals.Text = "Could not load salesman details";
                 MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -916,7 +959,7 @@ namespace PosBranch_Win.Master
         {
             foreach (Control control in dashboard.Controls.Cast<Control>().ToArray()) control.Dispose();
             decimal Total(string column) => stock.AsEnumerable().Sum(row => row.IsNull(column) ? 0m : Convert.ToDecimal(row[column]));
-            void Tile(string caption, decimal value, string tab)
+            void Tile(string caption, decimal value, string tab, Action openDetail = null)
             {
                 var button = new UltraButton
                 {
@@ -924,25 +967,120 @@ namespace PosBranch_Win.Master
                     Font = new Font("Tahoma", 10, FontStyle.Bold)
                 };
                 StyleClassicButton(button);
-                button.Click += (sender, args) => tabs.SelectedTab = tabs.Tabs.Cast<UltraTab>().First(page => page.Text == tab);
+                button.Click += (sender, args) =>
+                {
+                    if (openDetail != null) openDetail();
+                    else tabs.SelectedTab = tabs.Tabs[tab];
+                };
                 dashboard.Controls.Add(button);
             }
             Tile("Assigned Stock Value", Total("StockValue"), "Assigned Items");
             Tile("Assigned Quantity", Total("AssignedQty"), "Stock Activity");
             Tile("Available Quantity", Total("AvailableQty"), "Assigned Items");
-            Tile("Held Quantity", Total("HeldQty"), "Stock Activity");
-            Tile("Sold Quantity", Total("SoldQty"), "Sales");
+            Tile("Held Quantity", dashboardDetails[HeldDetails].AsEnumerable().Sum(row => row.Field<decimal>("HeldQty")),
+                null, () => ShowDashboardDetail(HeldDetails));
+            Tile("Sold Quantity", dashboardDetails[SoldDetails].AsEnumerable().Sum(row => row.Field<decimal>("SoldQty")),
+                null, () => ShowDashboardDetail(SoldDetails));
             Tile("Stock Adjustments", Total("AdjustmentQty"), "Adjustments");
-            Tile("Net Sales", Convert.ToDecimal(summary["NetSales"]), "Sales");
+            Tile("Net Sales", Convert.ToDecimal(summary["NetSales"]), null, () => ShowDashboardDetail(NetSalesDetails));
             Tile("Gross Profit", Convert.ToDecimal(summary["GrossProfit"]), "Commission & Incentives");
             Tile("Commission", Convert.ToDecimal(summary["Commission"]), "Commission & Incentives");
             Tile("Incentive", Convert.ToDecimal(summary["Incentive"]), "Commission & Incentives");
             if (Convert.ToDecimal(target.Value) > 0)
                 Tile("Target Achievement %", Convert.ToDecimal(summary["NetSales"]) * 100 / Convert.ToDecimal(target.Value), "Sales");
+            itemStockTiles = new UltraLabel[3];
+            for (int index = 0; index < itemStockTiles.Length; index++)
+            {
+                var tile = new UltraLabel
+                {
+                    Width = 175, Height = 74, Visible = false,
+                    UseAppStyling = false, UseOsThemes = DefaultableBoolean.False, Font = new Font("Tahoma", 10, FontStyle.Bold)
+                };
+                tile.Appearance.BackColor = ButtonBlueTop;
+                tile.Appearance.BackColor2 = ButtonBlueBottom;
+                tile.Appearance.BackGradientStyle = GradientStyle.Vertical;
+                tile.Appearance.BorderColor = ButtonLightOutline;
+                tile.Appearance.ForeColor = ButtonTextBlue;
+                tile.Appearance.TextHAlign = HAlign.Center;
+                tile.Appearance.TextVAlign = VAlign.Middle;
+                itemStockTiles[index] = tile;
+                dashboard.Controls.Add(tile);
+            }
             var movement = stock.Clone();
             foreach (DataRow row in stock.Select("AssignedStock <> 0 OR SoldQty <> 0", "SoldQty DESC"))
                 movement.ImportRow(row);
             BindGrid(moving, movement);
+            UpdateItemStockTiles(moving.ActiveRow);
+        }
+
+        private void ShowDashboardDetail(string title)
+        {
+            if (dashboardDetails == null || !dashboardDetails.TryGetValue(title, out DataTable data)) return;
+            gridThemes[dashboardDetailGrid].ClearFilters();
+            BindGrid(dashboardDetailGrid, data);
+            dashboardDetailTab.Text = title;
+            dashboardDetailTab.Visible = true;
+            tabs.SelectedTab = dashboardDetailTab;
+        }
+
+        private static DataTable BuildItemSalesDetails(DataTable movements, bool net)
+        {
+            var result = new DataTable();
+            result.Columns.Add("ItemId", typeof(long));
+            result.Columns.Add("ItemName", typeof(string));
+            result.Columns.Add("SoldQty", typeof(decimal));
+            if (net)
+            {
+                result.Columns.Add("ReturnedQty", typeof(decimal));
+                result.Columns.Add("NetQty", typeof(decimal));
+            }
+            else result.Columns.Add("AverageUnitPrice", typeof(decimal));
+            result.Columns.Add("SalesValue", typeof(decimal));
+            if (net)
+            {
+                result.Columns.Add("ReturnValue", typeof(decimal));
+                result.Columns.Add("NetSales", typeof(decimal));
+            }
+            result.Columns.Add("CostValue", typeof(decimal));
+            result.Columns.Add("Profit", typeof(decimal));
+
+            var groups = movements.AsEnumerable().Where(row =>
+                Convert.ToString(row["SourceType"]) == "SALE" || (net && Convert.ToString(row["SourceType"]) == "RETURN"))
+                .GroupBy(row => Convert.ToInt64(row["ItemId"]))
+                .OrderBy(group => Convert.ToString(group.First()["ItemName"]));
+            foreach (var group in groups)
+            {
+                var sold = group.Where(row => Convert.ToString(row["SourceType"]) == "SALE").ToArray();
+                var returned = group.Where(row => Convert.ToString(row["SourceType"]) == "RETURN").ToArray();
+                decimal soldQty = sold.Sum(row => Convert.ToDecimal(row["StockOut"]) - Convert.ToDecimal(row["StockIn"]));
+                decimal returnedQty = returned.Sum(row => Convert.ToDecimal(row["StockIn"]) - Convert.ToDecimal(row["StockOut"]));
+                decimal salesValue = sold.Sum(row => Convert.ToDecimal(row["SalesValue"]));
+                decimal returnValue = -returned.Sum(row => Convert.ToDecimal(row["SalesValue"]));
+                decimal cost = group.Sum(row => Convert.ToDecimal(row["CostValue"]));
+                if (soldQty == 0 && returnedQty == 0 && salesValue == 0 && returnValue == 0 && cost == 0) continue;
+                string itemName = Convert.ToString(group.First()["ItemName"]);
+                if (net)
+                    result.Rows.Add(group.Key, itemName, soldQty, returnedQty, soldQty - returnedQty,
+                        salesValue, returnValue, salesValue - returnValue, cost, salesValue - returnValue - cost);
+                else
+                    result.Rows.Add(group.Key, itemName, soldQty, soldQty != 0 ? (object)(salesValue / soldQty) : DBNull.Value,
+                        salesValue, cost, salesValue - cost);
+            }
+            return result;
+        }
+
+        private void UpdateItemStockTiles(UltraGridRow row)
+        {
+            if (itemStockTiles.Length == 0 || itemStockTiles[0].IsDisposed) return;
+            bool show = row?.IsDataRow == true && !row.IsFilteredOut && row.Cells.Exists("AssignedQty");
+            if (show)
+            {
+                string itemName = Convert.ToString(row.Cells["ItemName"].Value);
+                itemStockTiles[0].Text = $"{itemName}\nFirst stock (assigned)\n{row.Cells["AssignedQty"].Value:#,##0.####}";
+                itemStockTiles[1].Text = $"{itemName}\nSold stock\n{row.Cells["SoldQty"].Value:#,##0.####}";
+                itemStockTiles[2].Text = $"{itemName}\nBalance stock\n{row.Cells["AssignedStock"].Value:#,##0.####}";
+            }
+            foreach (var tile in itemStockTiles) tile.Visible = show;
         }
 
         private static DataTable Filter(DataTable table, string kind)
@@ -988,6 +1126,104 @@ namespace PosBranch_Win.Master
             if (rows.Count == 0 && items.ActiveRow != null && items.ActiveRow.IsDataRow) rows.Add(items.ActiveRow);
             if (rows.Count == 0) throw new InvalidOperationException("Check one or more items or select an item in the grid.");
             return rows;
+        }
+
+        private void GoToPurchase()
+        {
+            Run(() =>
+            {
+                if (selectedId <= 0) throw new InvalidOperationException("Select a salesman first.");
+                var main = Application.OpenForms.OfType<Home>().FirstOrDefault();
+                if (main == null) throw new InvalidOperationException("The main application window is unavailable.");
+                int salesmanId = selectedId;
+                var rows = CheckedOrActiveItems();
+                using (var table = new DataTable())
+                using (var dialog = new Form
+                {
+                    Text = "Purchase Quantities", StartPosition = FormStartPosition.CenterParent,
+                    Size = new Size(640, 400), MinimumSize = new Size(480, 270), BackColor = FormBackColor,
+                    Font = Font, ShowInTaskbar = false
+                })
+                {
+                    table.Columns.Add("ItemId", typeof(int));
+                    table.Columns.Add("ItemName", typeof(string));
+                    table.Columns.Add("Barcode", typeof(string));
+                    table.Columns.Add("Unit", typeof(string));
+                    table.Columns.Add("Quantity", typeof(decimal));
+                    foreach (var row in rows)
+                        table.Rows.Add(Convert.ToInt32(row.Cells["ItemId"].Value), Convert.ToString(row.Cells["ItemName"].Value),
+                            Convert.ToString(row.Cells["Barcode"].Value), Convert.ToString(row.Cells["Unit"].Value), 1m);
+
+                    var grid = new DataGridView
+                    {
+                        Dock = DockStyle.Fill, AutoGenerateColumns = false, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+                        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, RowHeadersVisible = false,
+                        BackgroundColor = FormBackColor, EnableHeadersVisualStyles = false
+                    };
+                    grid.ColumnHeadersDefaultCellStyle.BackColor = GridHeaderBlueDark;
+                    grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.White;
+                    grid.GridColor = GridRowLine;
+                    grid.AlternatingRowsDefaultCellStyle.BackColor = GridAltRow;
+                    grid.Columns.AddRange(
+                        new DataGridViewTextBoxColumn { DataPropertyName = "ItemName", HeaderText = "Item Name", FillWeight = 180, ReadOnly = true },
+                        new DataGridViewTextBoxColumn { DataPropertyName = "Barcode", HeaderText = "Barcode", ReadOnly = true },
+                        new DataGridViewTextBoxColumn { DataPropertyName = "Unit", HeaderText = "Unit", ReadOnly = true },
+                        new DataGridViewTextBoxColumn { Name = "Quantity", DataPropertyName = "Quantity", HeaderText = "Purchase Qty",
+                            DefaultCellStyle = new DataGridViewCellStyle { Format = "0.####", BackColor = Color.FromArgb(255, 245, 215) } });
+                    grid.DataSource = table;
+                    grid.CellValidating += (sender, args) =>
+                    {
+                        if (args.RowIndex < 0 || args.ColumnIndex != grid.Columns["Quantity"].Index) return;
+                        if (!decimal.TryParse(Convert.ToString(args.FormattedValue), out decimal qty) ||
+                            qty <= 0 || qty > 1000000000m || decimal.Round(qty, 4) != qty)
+                        {
+                            args.Cancel = true;
+                            grid.Rows[args.RowIndex].ErrorText = "Enter a positive quantity with up to four decimal places.";
+                        }
+                        else grid.Rows[args.RowIndex].ErrorText = string.Empty;
+                    };
+                    var actions = Flow();
+                    actions.Dock = DockStyle.Bottom;
+                    var confirm = Button("Open Purchase", () =>
+                    {
+                        if (grid.EndEdit()) dialog.DialogResult = DialogResult.OK;
+                    });
+                    var useAssignedQty = Button("Add Assigned Qty", () =>
+                    {
+                        if (!grid.EndEdit()) return;
+                        try
+                        {
+                            Dictionary<long, decimal> quantities;
+                            using (var repository = new SalesmanRepository())
+                                quantities = repository.FirstAssignedQuantities(salesmanId);
+                            int missing = 0;
+                            foreach (DataRow row in table.Rows)
+                            {
+                                if (quantities.TryGetValue(row.Field<int>("ItemId"), out decimal qty))
+                                    row["Quantity"] = qty;
+                                else missing++;
+                            }
+                            if (missing > 0)
+                                MessageBox.Show(dialog, $"First assignment quantity is unavailable for {missing} item(s). Enter those quantities manually.",
+                                    dialog.Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        }
+                        catch (Exception ex)
+                        {
+                            MessageBox.Show(dialog, ex.Message, dialog.Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                    });
+                    var cancel = Button("Cancel", () => dialog.DialogResult = DialogResult.Cancel);
+                    cancel.CausesValidation = false;
+                    actions.Controls.AddRange(new Control[] { confirm, useAssignedQty, cancel });
+                    dialog.Controls.Add(grid);
+                    dialog.Controls.Add(actions);
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    var details = table.AsEnumerable().Select(row =>
+                        (ItemId: row.Field<int>("ItemId"), ItemName: row.Field<string>("ItemName"), Unit: row.Field<string>("Unit"), Barcode: row.Field<string>("Barcode"),
+                         Quantity: row.Field<decimal>("Quantity"))).ToArray();
+                    main.OpenSalesmanPurchaseDraft(name.Text, details);
+                }
+            });
         }
 
         private void ChangeAssignedQty(bool add)
