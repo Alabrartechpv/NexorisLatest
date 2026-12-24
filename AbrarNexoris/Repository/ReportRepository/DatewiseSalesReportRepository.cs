@@ -34,6 +34,14 @@ namespace Repository.ReportRepository
                     if (wasClosed) DataConnection.Open();
 
                     string ddl = @"
+IF OBJECT_ID(N'dbo.ItemMaster', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.ItemMaster') AND name = 'IsBlackItem')
+    ALTER TABLE dbo.ItemMaster ADD IsBlackItem BIT NOT NULL DEFAULT 0;
+
+IF OBJECT_ID(N'dbo.SDetails', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.SDetails') AND name = 'IsBlackItem')
+    ALTER TABLE dbo.SDetails ADD IsBlackItem BIT NOT NULL DEFAULT 0;
+
 IF OBJECT_ID(N'[dbo].[POS_DatewiseSalesReport]', 'P') IS NOT NULL
     DROP PROCEDURE [dbo].[POS_DatewiseSalesReport];
 
@@ -108,6 +116,7 @@ BEGIN
             ISNULL(CAST(M.UserId AS NVARCHAR(50)), '''') AS BilledBy
         FROM dbo.SMaster M WITH (NOLOCK)
         INNER JOIN dbo.SDetails D WITH (NOLOCK) ON M.BillNo = D.BillNo
+        LEFT JOIN dbo.ItemMaster IM WITH (NOLOCK) ON D.ItemId = IM.ItemId
         OUTER APPLY (
             SELECT TOP 1 ps.BarCode
             FROM dbo.PriceSettings ps WITH (NOLOCK)
@@ -116,6 +125,7 @@ BEGIN
             ORDER BY CASE WHEN ps.UnitId = D.UnitId THEN 0 WHEN ps.IsBaseUnit = ''Y'' THEN 1 ELSE 2 END
         ) PS
         WHERE ISNULL(M.CancelFlag, 0) = 0
+          AND ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0
           AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
           AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
           AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)
@@ -161,6 +171,7 @@ BEGIN
             '''' AS BilledBy
         FROM dbo.SMaster M WITH (NOLOCK)
         INNER JOIN dbo.SDetails D WITH (NOLOCK) ON M.BillNo = D.BillNo
+        LEFT JOIN dbo.ItemMaster IM WITH (NOLOCK) ON D.ItemId = IM.ItemId
         OUTER APPLY (
             SELECT TOP 1 ps.BarCode
             FROM dbo.PriceSettings ps WITH (NOLOCK)
@@ -169,6 +180,7 @@ BEGIN
             ORDER BY CASE WHEN ps.UnitId = D.UnitId THEN 0 WHEN ps.IsBaseUnit = ''Y'' THEN 1 ELSE 2 END
         ) PS
         WHERE ISNULL(M.CancelFlag, 0) = 0
+          AND ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0
           AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
           AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
           AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)
@@ -215,6 +227,7 @@ BEGIN
             '''' AS BilledBy
         FROM dbo.SMaster M WITH (NOLOCK)
         INNER JOIN dbo.SDetails D WITH (NOLOCK) ON M.BillNo = D.BillNo
+        LEFT JOIN dbo.ItemMaster IM WITH (NOLOCK) ON D.ItemId = IM.ItemId
         OUTER APPLY (
             SELECT TOP 1 ps.BarCode
             FROM dbo.PriceSettings ps WITH (NOLOCK)
@@ -223,6 +236,7 @@ BEGIN
             ORDER BY CASE WHEN ps.UnitId = D.UnitId THEN 0 WHEN ps.IsBaseUnit = ''Y'' THEN 1 ELSE 2 END
         ) PS
         WHERE ISNULL(M.CancelFlag, 0) = 0
+          AND ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0
           AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
           AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
           AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)

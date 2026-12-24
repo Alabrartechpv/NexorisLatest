@@ -124,8 +124,9 @@ namespace Repository.MasterRepositry
                             // even if GETITEM does not return every column we need.
                             try
                             {
+                                EnsureBlackItemColumn();
                                 using (SqlCommand hsnCmd = new SqlCommand(
-                                    "SELECT TOP 1 Barcode, HSNCode, Order_Cycle_Days, Box_Quantity, Is_Perishable FROM ItemMaster WHERE ItemId = @ItemId OR ItemNo = @ItemId",
+                                    "SELECT TOP 1 Barcode, HSNCode, Order_Cycle_Days, Box_Quantity, Is_Perishable, ISNULL(IsBlackItem, 0) AS IsBlackItem FROM ItemMaster WHERE ItemId = @ItemId OR ItemNo = @ItemId",
                                     (SqlConnection)DataConnection))
                                 {
                                     hsnCmd.Parameters.AddWithValue("@ItemId", selectedId);
@@ -139,6 +140,7 @@ namespace Repository.MasterRepositry
                                             item.Order_Cycle_Days = reader["Order_Cycle_Days"] == DBNull.Value ? item.Order_Cycle_Days : Convert.ToInt32(reader["Order_Cycle_Days"]);
                                             item.Box_Quantity = reader["Box_Quantity"] == DBNull.Value ? item.Box_Quantity : Convert.ToInt32(reader["Box_Quantity"]);
                                             item.Is_Perishable = reader["Is_Perishable"] != DBNull.Value && Convert.ToBoolean(reader["Is_Perishable"]);
+                                            item.IsBlackItem = reader["IsBlackItem"] != DBNull.Value && Convert.ToBoolean(reader["IsBlackItem"]);
                                         }
                                     }
                                 }
@@ -440,9 +442,10 @@ namespace Repository.MasterRepositry
                 item.FinYearId = SessionContext.FinYearId;
 
                 // Save item master
+                var itemCreateParams = BuildFilteredParameters(STOREDPROCEDURE.POS_ItemMaster, item, transaction);
                 List<Item> savedItems = DataConnection.Query<Item>(
                     STOREDPROCEDURE.POS_ItemMaster,
-                    item,
+                    itemCreateParams,
                     transaction,
                     commandType: CommandType.StoredProcedure
                 ).ToList();
@@ -663,9 +666,10 @@ namespace Repository.MasterRepositry
                 item.FinYearId = SessionContext.FinYearId;
 
                 // Update item master
+                var itemUpdateParams = BuildFilteredParameters(STOREDPROCEDURE.POS_ItemMaster, item, transaction);
                 List<Item> updatedItems = DataConnection.Query<Item>(
                     STOREDPROCEDURE.POS_ItemMaster,
-                    item,
+                    itemUpdateParams,
                     transaction,
                     commandType: CommandType.StoredProcedure
                 ).ToList();
@@ -1004,6 +1008,42 @@ namespace Repository.MasterRepositry
         /// Build Dapper DynamicParameters limited to the parameters that the stored procedure actually accepts.
         /// Prevents "too many arguments specified" errors when POCO has extra properties.
         /// </summary>
+        private DynamicParameters BuildFilteredParameters(string storedProcName, Item src, IDbTransaction transaction)
+        {
+            var dyn = new DynamicParameters();
+            try
+            {
+                using (var cmd = new SqlCommand(storedProcName, (SqlConnection)DataConnection, (SqlTransaction)transaction))
+                {
+                    cmd.CommandType = CommandType.StoredProcedure;
+                    SqlCommandBuilder.DeriveParameters(cmd);
+                    foreach (SqlParameter sqlParam in cmd.Parameters)
+                    {
+                        if (sqlParam.Direction == ParameterDirection.ReturnValue) continue;
+                        string pName = sqlParam.ParameterName?.TrimStart('@');
+                        if (string.IsNullOrEmpty(pName)) continue;
+
+                        var prop = typeof(Item).GetProperties()
+                            .FirstOrDefault(pi => string.Equals(pi.Name, pName, StringComparison.OrdinalIgnoreCase));
+
+                        object val = prop != null ? prop.GetValue(src, null) : null;
+                        dyn.Add(pName, val);
+                    }
+                }
+            }
+            catch
+            {
+                foreach (var prop in typeof(Item).GetProperties())
+                {
+                    if (!string.Equals(prop.Name, nameof(Item.IsBlackItem), StringComparison.OrdinalIgnoreCase))
+                    {
+                        dyn.Add(prop.Name, prop.GetValue(src, null));
+                    }
+                }
+            }
+            return dyn;
+        }
+
         private DynamicParameters BuildFilteredParameters(string storedProcName, ItemMasterPriceSettings src, IDbTransaction transaction)
         {
             var dyn = new DynamicParameters();
@@ -1195,6 +1235,23 @@ namespace Repository.MasterRepositry
         /// Persists smart reorder fields explicitly because the item master stored procedure
         /// does not reliably save these columns during create flows.
         /// </summary>
+        private static bool _blackItemColumnEnsured = false;
+
+        private void EnsureBlackItemColumn(IDbTransaction transaction = null)
+        {
+            if (_blackItemColumnEnsured)
+                return;
+
+            const string sql = @"
+IF EXISTS (SELECT 1 FROM sys.tables WHERE name = 'ItemMaster')
+   AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('ItemMaster') AND name = 'IsBlackItem')
+BEGIN
+    ALTER TABLE ItemMaster ADD IsBlackItem BIT NOT NULL DEFAULT 0;
+END;";
+            DataConnection.Execute(sql, null, transaction, commandType: CommandType.Text);
+            _blackItemColumnEnsured = true;
+        }
+
         private void PersistSmartReorderFields(Item item, IDbTransaction transaction)
         {
             if (item == null || item.ItemId <= 0)
@@ -1202,11 +1259,14 @@ namespace Repository.MasterRepositry
                 return;
             }
 
+            EnsureBlackItemColumn(transaction);
+
             const string sql = @"
 UPDATE ItemMaster
 SET Order_Cycle_Days = @Order_Cycle_Days,
     Box_Quantity = @Box_Quantity,
     Is_Perishable = @Is_Perishable,
+    IsBlackItem = @IsBlackItem,
     HSNCode = @HSNCode
 WHERE ItemId = @ItemId";
 
@@ -1218,6 +1278,7 @@ WHERE ItemId = @ItemId";
                     Order_Cycle_Days = item.Order_Cycle_Days > 0 ? item.Order_Cycle_Days : 0,
                     Box_Quantity = item.Box_Quantity > 0 ? item.Box_Quantity : 0,
                     Is_Perishable = item.Is_Perishable,
+                    IsBlackItem = item.IsBlackItem,
                     HSNCode = item.HSNCode ?? ""
                 },
                 transaction,

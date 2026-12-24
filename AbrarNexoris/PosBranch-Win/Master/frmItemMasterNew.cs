@@ -717,6 +717,42 @@ namespace PosBranch_Win.Master
             return int.TryParse(ultraBoxQty?.Text, out boxQuantity) && boxQuantity >= 0 ? boxQuantity : 0;
         }
 
+        private CheckBox chkBlackItem;
+
+        private void EnsureBlackItemCheckbox()
+        {
+            if (chkBlackItem != null || ultraIsPerishable == null || ultraIsPerishable.Parent == null)
+                return;
+
+            chkBlackItem = new CheckBox
+            {
+                Name = "chkBlackItem",
+                Text = "Black Item",
+                AutoSize = true,
+                Font = ultraIsPerishable.Font,
+                ForeColor = ultraIsPerishable.ForeColor,
+                BackColor = Color.Transparent,
+                Location = new Point(ultraIsPerishable.Right + 14, ultraIsPerishable.Top)
+            };
+            ultraIsPerishable.Parent.Controls.Add(chkBlackItem);
+            chkBlackItem.BringToFront();
+        }
+
+        private bool GetIsBlackItem()
+        {
+            return chkBlackItem != null && chkBlackItem.Checked;
+        }
+
+        private void SetIsBlackItem(bool isBlack)
+        {
+            EnsureBlackItemCheckbox();
+            if (chkBlackItem != null)
+            {
+                chkBlackItem.Checked = isBlack;
+            }
+            ItemMaster.IsBlackItem = isBlack;
+        }
+
         private bool GetSmartReorderIsPerishable()
         {
             return ultraIsPerishable != null && ultraIsPerishable.Checked;
@@ -1843,6 +1879,7 @@ namespace PosBranch_Win.Master
             // Default to Save mode on fresh load
             if (button3 != null) button3.Visible = true;
             if (btnUpdate != null) btnUpdate.Visible = false;
+            EnsureBlackItemCheckbox();
 
             // Connect txt_walkin value changed event
             txt_walkin.ValueChanged += txt_walkin_ValueChanged;
@@ -3909,6 +3946,8 @@ namespace PosBranch_Win.Master
                 if (ultraOrderCycle != null) ultraOrderCycle.Text = "0";
                 if (ultraBoxQty != null) ultraBoxQty.Text = "0";
                 if (ultraIsPerishable != null) ultraIsPerishable.Checked = false;
+                if (chkBlackItem != null) chkBlackItem.Checked = false;
+                ItemMaster.IsBlackItem = false;
 
                 // Clear selling price fields (use Control type to match Load event handling)
                 var txt_SF = this.Controls.Find("txt_SF", true).FirstOrDefault() as Control;
@@ -5663,6 +5702,7 @@ namespace PosBranch_Win.Master
                     if (txt_ItemType != null) txt_ItemType.Text = getItem.ItemType ?? string.Empty;
                     EnsureDefaultItemType();
                     SetSmartReorderValues(getItem.Order_Cycle_Days, getItem.Box_Quantity, getItem.Is_Perishable);
+                    SetIsBlackItem(getItem.IsBlackItem);
 
                     // Load H.S.N code into textBox4 using repository's enriched result (which explicitly fetched HSNCode)
                     try
@@ -8485,6 +8525,7 @@ namespace PosBranch_Win.Master
                     ItemMaster.Order_Cycle_Days = GetSmartReorderOrderCycleDays();
                     ItemMaster.Box_Quantity = GetSmartReorderBoxQuantity();
                     ItemMaster.Is_Perishable = GetSmartReorderIsPerishable();
+                    ItemMaster.IsBlackItem = GetIsBlackItem();
                     ItemMaster.HSNCode = textBox4?.Text?.Trim() ?? string.Empty;
                     // Resolve IDs from text controls where only names are present
                     ResolveAndAssignMasterIds();
@@ -8865,6 +8906,7 @@ namespace PosBranch_Win.Master
                     ItemMaster.Order_Cycle_Days = GetSmartReorderOrderCycleDays();
                     ItemMaster.Box_Quantity = GetSmartReorderBoxQuantity();
                     ItemMaster.Is_Perishable = GetSmartReorderIsPerishable();
+                    ItemMaster.IsBlackItem = GetIsBlackItem();
                     ItemMaster.HSNCode = textBox4?.Text?.Trim() ?? string.Empty;
                     // Resolve IDs from text controls where only names are present
                     ResolveAndAssignMasterIds();
@@ -9262,6 +9304,7 @@ namespace PosBranch_Win.Master
                 ItemMaster.Order_Cycle_Days = GetSmartReorderOrderCycleDays();
                 ItemMaster.Box_Quantity = GetSmartReorderBoxQuantity();
                 ItemMaster.Is_Perishable = GetSmartReorderIsPerishable();
+                ItemMaster.IsBlackItem = GetIsBlackItem();
                 ItemMaster.HSNCode = textBox4?.Text?.Trim() ?? string.Empty;
                 ResolveAndAssignMasterIds();
             }

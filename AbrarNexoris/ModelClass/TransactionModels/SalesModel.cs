@@ -98,6 +98,7 @@ namespace ModelClass.TransactionModels
         public string BaseUnit { get; set; }
         public int VoucherId { get; set; }
         public double MRP { get; set; }
+        public bool IsBlackItem { get; set; }
         public string Barcode { get; set; }
         public string _Operation { get; set; }
 

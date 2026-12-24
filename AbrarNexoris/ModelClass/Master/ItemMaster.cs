@@ -111,6 +111,7 @@ namespace ModelClass.Master
         public int Order_Cycle_Days { get; set; } = 30;
         public int Box_Quantity { get; set; } = 1;
         public bool Is_Perishable { get; set; }
+        public bool IsBlackItem { get; set; }
         public string _Operation { get; set; }
         //public List<ItemMasterPriceSettingsDDLGrid> itmpricesettings { get; set; }
     }
@@ -182,6 +183,7 @@ namespace ModelClass.Master
         public int Order_Cycle_Days { get; set; } = 30;
         public int Box_Quantity { get; set; } = 1;
         public bool Is_Perishable { get; set; }
+        public bool IsBlackItem { get; set; }
         public ItemMasterPriceSettings[] List { get; set; }
         public ItemAlternativeBarcode[] ListAlternativeBarcodes { get; set; }
         public VendorDetailsForItemmaster[] ListVendor { get; set; }
