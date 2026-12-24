@@ -299,7 +299,8 @@ END;
 GO
 IF OBJECT_ID(N'dbo.POS_SalesmanStockReport',N'P') IS NULL EXEC(N'CREATE PROCEDURE dbo.POS_SalesmanStockReport AS RETURN 0');
 GO
-ALTER PROCEDURE dbo.POS_SalesmanStockReport @CompanyId int,@BranchId int,@SalesmanId int,@FromDate date=NULL,@ToDate date=NULL,@ItemId bigint=NULL
+ALTER PROCEDURE dbo.POS_SalesmanStockReport @CompanyId int,@BranchId int,@SalesmanId int,@FromDate date=NULL,@ToDate date=NULL,
+    @ItemId bigint=NULL,@IncludeHeldDetails bit=0
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -356,6 +357,16 @@ BEGIN
       FROM dbo.SalesmanStockBalance WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND ItemId=@ItemId) a
     LEFT JOIN dbo.SalesmanLegacyHoldBalance legacy ON legacy.CompanyId=@CompanyId AND legacy.BranchId=@BranchId AND legacy.ItemId=@ItemId
     WHERE @ItemId IS NOT NULL;
+
+    IF @IncludeHeldDetails=1
+        SELECT l.DocumentId,m.CreatedOn AS HeldOn,im.Description AS ItemName,im.Barcode,l.ReservedDelta AS HeldQty,
+            l.ItemId,l.FinYearId,l.SourceType
+        FROM dbo.SalesmanDocumentLine l
+        JOIN dbo.SalesmanStockMovement m ON m.MovementId=l.MovementId
+        LEFT JOIN dbo.ItemMaster im ON im.ItemId=l.ItemId
+        WHERE l.CompanyId=@CompanyId AND l.BranchId=@BranchId AND l.SalesmanId=@SalesmanId
+            AND l.SourceType='SALE' AND l.ReservedDelta>0 AND (@ItemId IS NULL OR l.ItemId=@ItemId)
+        ORDER BY m.CreatedOn DESC,l.DocumentId,l.[LineNo];
 
 END;
 GO

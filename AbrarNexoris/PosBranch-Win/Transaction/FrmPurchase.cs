@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -5670,6 +5670,71 @@ namespace PosBranch_Win.Transaction
             }
 
             return false;
+        }
+
+        internal void LoadSalesmanPurchaseItems(IReadOnlyList<(int ItemId, string ItemName, string Unit, string Barcode, decimal Quantity)> details)
+        {
+            if (_isReadOnly || !(ultraGrid1.DataSource is DataTable table) || table.Rows.Count != 0)
+                throw new InvalidOperationException("Open a new purchase invoice to load these items.");
+
+            var lines = details.Select(detail =>
+            {
+                if (detail.Quantity <= 0)
+                    throw new InvalidOperationException("Purchase quantities must be greater than zero.");
+                bool MatchesBaseUnit(ItemDDl candidate) => candidate.UnitId > 0 &&
+                    string.Equals(candidate.Unit, detail.Unit, StringComparison.OrdinalIgnoreCase) &&
+                    (string.Equals(candidate.IsBaseUnit, "Y", StringComparison.OrdinalIgnoreCase) || candidate.Packing == 1);
+
+                ItemDDl item = null;
+                if (!string.IsNullOrWhiteSpace(detail.Barcode))
+                {
+                    string operation = DataBase.Operations;
+                    try
+                    {
+                        DataBase.Operations = "BARCODEPURCHASE";
+                        item = drop.itemDDlGrid(detail.Barcode, null)?.List
+                            ?.FirstOrDefault(candidate => candidate.ItemId == detail.ItemId && MatchesBaseUnit(candidate));
+                    }
+                    finally { DataBase.Operations = operation; }
+                }
+                if (item == null)
+                {
+                    item = drop.GetItemUnits(detail.ItemId)?.List?.FirstOrDefault(MatchesBaseUnit);
+                    if (item == null)
+                        throw new InvalidOperationException($"The purchase base unit was not found for {detail.ItemName}.");
+
+                    // The unit lookup supplies pricing but does not return item identity.
+                    item.ItemId = detail.ItemId;
+                    item.Description = detail.ItemName;
+                    item.BarCode = detail.Barcode;
+                    var itemStatus = GetPurchaseItemStatus(detail.ItemId);
+                    item.ItemStatus = itemStatus.StatusName;
+                    item.StatusReason = itemStatus.StatusReason;
+                    item.StatusDate = itemStatus.StatusDate;
+                    item.BlockPurchase = itemStatus.BlockPurchase;
+                }
+                var status = CreatePurchaseItemStatus(item);
+                if (status.BlockPurchase)
+                    throw new InvalidOperationException(GetPurchaseBlockedMessage(item.Description, status));
+                return (Item: item, Quantity: Convert.ToSingle(detail.Quantity));
+            }).ToArray();
+
+            try
+            {
+                foreach (var line in lines)
+                {
+                    int count = table.Rows.Count;
+                    AddItemToGrid(new ItemDDlGrid { List = new[] { line.Item } }, line.Quantity);
+                    if (table.Rows.Count != count + 1)
+                        throw new InvalidOperationException($"Could not load {line.Item.Description} into the purchase invoice.");
+                }
+            }
+            catch
+            {
+                table.Clear();
+                CaluateTotals();
+                throw;
+            }
         }
 
         private void AddItemToGrid(ItemDDlGrid itemData, float quantity)

@@ -1261,6 +1261,19 @@ namespace PosBranch_Win
             form?.LoadFromQuotation(quotationId);
         }
 
+        internal void OpenSalesmanPurchaseDraft(string salesmanName,
+            IReadOnlyList<(int ItemId, string ItemName, string Unit, string Barcode, decimal Quantity)> details)
+        {
+            string baseTitle = $"Purchase - {salesmanName}";
+            string title = baseTitle;
+            int number = 2;
+            while (tabControlMain.Tabs.Cast<Infragistics.Win.UltraWinTabControl.UltraTab>().Any(tab => tab.Text == title))
+                title = $"{baseTitle} ({number++})";
+
+            if (OpenOrActivateFormTab(new FrmPurchase(), title, "Purchase") is FrmPurchase form)
+                form.LoadSalesmanPurchaseItems(details);
+        }
+
         internal void OpenDashboardPurchaseDetails(ExecutiveKpiModel dashboard)
         {
             const string reportKey = "Purchase Details";
@@ -1386,7 +1399,7 @@ namespace PosBranch_Win
                 if (!SessionContext.IsAdmin && formToOpen != null)
                 {
                     string formTypeName = formToOpen.GetType().Name;
-                    string checkTabKey = tabName;
+                    string checkTabKey = formToOpen is FrmPurchase && toolKey == "Purchase" ? toolKey : tabName;
                     if (formToOpen is Reports.SalesReports.SalesReturnReport || string.Equals(tabName, "SalesReturn", StringComparison.OrdinalIgnoreCase))
                     {
                         checkTabKey = "salesreturnreport";
