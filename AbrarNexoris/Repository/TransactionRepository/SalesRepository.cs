@@ -62,11 +62,17 @@ namespace Repository.TransactionRepository
                 return;
 
             const string ensureSql = @"
-IF EXISTS (SELECT 1 FROM sys.tables WHERE name = 'SalesDetails')
+IF OBJECT_ID('ItemMaster', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('ItemMaster') AND name = 'IsBlackItem')
+    ALTER TABLE ItemMaster ADD IsBlackItem BIT NOT NULL DEFAULT 0;
+
+IF OBJECT_ID('SDetails', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('SDetails') AND name = 'IsBlackItem')
+    ALTER TABLE SDetails ADD IsBlackItem BIT NOT NULL DEFAULT 0;
+
+IF OBJECT_ID('SalesDetails', 'U') IS NOT NULL
    AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('SalesDetails') AND name = 'IsBlackItem')
-BEGIN
-    ALTER TABLE SalesDetails ADD IsBlackItem BIT NOT NULL DEFAULT 0;
-END;";
+    ALTER TABLE SalesDetails ADD IsBlackItem BIT NOT NULL DEFAULT 0;";
             DataConnection.Execute(ensureSql, null, trans, commandType: CommandType.Text);
             _salesDetailsBlackColumnEnsured = true;
         }
@@ -81,22 +87,25 @@ END;";
             const string safeStampSql = @"
 IF OBJECT_ID('SDetails', 'U') IS NOT NULL
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('SDetails') AND name = 'IsBlackItem')
-        ALTER TABLE SDetails ADD IsBlackItem BIT NOT NULL DEFAULT 0;
-
-    UPDATE SD
-    SET SD.IsBlackItem = ISNULL(IM.IsBlackItem, 0)
-    FROM SDetails SD
-    INNER JOIN ItemMaster IM ON SD.ItemId = IM.ItemId
-    WHERE SD.BillNo = @BillNo AND SD.BranchID = @BranchId;
+    EXEC sp_executesql
+        N'UPDATE SD SET SD.IsBlackItem = ISNULL(IM.IsBlackItem, 0)
+          FROM SDetails SD
+          INNER JOIN ItemMaster IM ON SD.ItemId = IM.ItemId
+          WHERE SD.BillNo = @BillNo AND SD.BranchID = @BranchId;',
+        N'@BillNo BIGINT, @BranchId INT',
+        @BillNo = @BillNo,
+        @BranchId = @BranchId;
 END
 IF OBJECT_ID('SalesDetails', 'U') IS NOT NULL
 BEGIN
-    UPDATE SD
-    SET SD.IsBlackItem = ISNULL(IM.IsBlackItem, 0)
-    FROM SalesDetails SD
-    INNER JOIN ItemMaster IM ON SD.ItemId = IM.ItemId
-    WHERE SD.BillNo = @BillNo AND SD.BranchID = @BranchId;
+    EXEC sp_executesql
+        N'UPDATE SD SET SD.IsBlackItem = ISNULL(IM.IsBlackItem, 0)
+          FROM SalesDetails SD
+          INNER JOIN ItemMaster IM ON SD.ItemId = IM.ItemId
+          WHERE SD.BillNo = @BillNo AND SD.BranchID = @BranchId;',
+        N'@BillNo BIGINT, @BranchId INT',
+        @BillNo = @BillNo,
+        @BranchId = @BranchId;
 END;";
 
             DataConnection.Execute(safeStampSql, new { BillNo = billNo, BranchId = branchId }, trans, commandType: CommandType.Text);

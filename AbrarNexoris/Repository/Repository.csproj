@@ -133,6 +133,7 @@
     <Compile Include="ReportRepository\StockReportAdvanceRepo.cs" />
     <Compile Include="ReportRepository\CustomerwiseSalesSummaryRepo.cs" />
     <Compile Include="ReportRepository\SalesmanwiseSalesSummaryRepo.cs" />
+    <Compile Include="ReportRepository\BlackItemSalesReportRepository.cs" />
     <Compile Include="ReportRepository\ItemwiseSalesSummaryRepo.cs" />
     <Compile Include="ReportRepository\LowStockAlertRepo.cs" />
     <Compile Include="ReportRepository\StockAdjustmentReportRepository.cs" />

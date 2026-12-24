@@ -1,4 +1,4 @@
-﻿using ModelClass;
+using ModelClass;
 using ModelClass.Report;
 using PosBranch_Win.Accounts;
 using PosBranch_Win.Master;
@@ -93,6 +93,7 @@ namespace PosBranch_Win
             new ReportNavigatorDefinition("Sales", "Daily Sales", "DSales"),
             new ReportNavigatorDefinition("Sales", "Counter Report", "CounterReport"),
             new ReportNavigatorDefinition("Sales", "Date-wise Sales Report", "DatewiseSalesReport"),
+            new ReportNavigatorDefinition("Sales", "Black Item Sales Report", "BlackItemSalesReport"),
 
             new ReportNavigatorDefinition("Sales", "Date-wise Sales Return Report", "DatewiseSalesReturnReport", isReturnReport: true),
             new ReportNavigatorDefinition("Sales", "Date-wise Profit Report", "DatewiseProfitReport"),
@@ -943,6 +944,16 @@ namespace PosBranch_Win
         {
             Master.FrmReason frmReason = new Master.FrmReason();
             OpenFormInTab(frmReason, "Reason");
+        }
+
+        public void OpenSalesmanPurchaseDraft(
+            string salesmanName,
+            IReadOnlyList<(int ItemId, string ItemName, string Unit, string Barcode, decimal Quantity)> details)
+        {
+            var purchaseForm = new Transaction.FrmPurchase();
+            string tabName = string.IsNullOrWhiteSpace(salesmanName) ? "Purchase" : $"Purchase - {salesmanName.Trim()}";
+            OpenFormInTab(purchaseForm, tabName);
+            purchaseForm.LoadSalesmanPurchaseItems(details);
         }
 
         private void OpenFormInTab(Form formToOpen, string tabName)
@@ -4779,6 +4790,17 @@ namespace PosBranch_Win
                 Reports.SalesReports.frmItemwiseSalesSummaryReport frmItemSales = new Reports.SalesReports.frmItemwiseSalesSummaryReport();
                 OpenFormInTab(frmItemSales, "Item-wise Sales Summary");
             }
+            if (e.Tool.Key == "BlackItemSalesReport")
+            {
+                if (!SessionContext.IsAdmin)
+                {
+                    MessageBox.Show("Access Denied: Only administrators can view the Black Item Sales Report.",
+                        "Access Denied", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                Reports.SalesReports.frmBlackItemSalesReport frmBlackSales = new Reports.SalesReports.frmBlackItemSalesReport();
+                OpenFormInTab(frmBlackSales, "Black Item Sales Report");
+            }
             if (e.Tool.Key == "ReOrder")
             {
                 if (!CheckViewPermission("ReOrder", "smartreorder", "FrmSmartReorderDashboard", "Smart Reorder Dashboard"))
@@ -6759,6 +6781,8 @@ namespace PosBranch_Win
 
                 foreach (ReportNavigatorDefinition definition in ReportNavigatorDefinitions)
                 {
+                    if (string.Equals(definition.Key, "BlackItemSalesReport", StringComparison.OrdinalIgnoreCase) && !SessionContext.IsAdmin)
+                        continue;
                     AddReportItem(definition);
                 }
 
@@ -7522,6 +7546,7 @@ namespace PosBranch_Win
                     keyToExecute == "CustomerwiseSalesSummaryReport" ||
                     keyToExecute == "SalesmanwiseSalesSummaryReport" ||
                     keyToExecute == "ItemwiseSalesSummaryReport" ||
+                    keyToExecute == "BlackItemSalesReport" ||
                     keyToExecute == "SalesmanIncentiveReport" ||
                     keyToExecute == "SalesmanStockReport" ||
                     keyToExecute == "SalesmanGroupItemReport" ||
@@ -7577,6 +7602,11 @@ namespace PosBranch_Win
 
         private static bool CanViewNavigatorReport(string reportKey, string reportText, string actionKey)
         {
+            if (string.Equals(reportKey, "BlackItemSalesReport", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(actionKey, "BlackItemSalesReport", StringComparison.OrdinalIgnoreCase))
+            {
+                return SessionContext.IsAdmin;
+            }
             string permissionKey = actionKey == "SalesReturn" ? "salesreturnreport"
                 : actionKey == "PurchaseReturn" ? "purchasereturnreport"
                 : actionKey == "DatewiseCashInHandReport" ? "cashbankbook"
@@ -7592,9 +7622,11 @@ namespace PosBranch_Win
         }
 
         private static ReportNavigatorDefinition[] GetNavigatorReports(string category, bool returnsOnly) =>
-            ReportNavigatorDefinitions.Where(report => category == CashInHandReportCategory
-                ? report.Key == "CashBankBook" || report.Key == "DatewiseCashInHandReport"
-                : report.Category == category && (!returnsOnly || report.IsReturnReport)).ToArray();
+            ReportNavigatorDefinitions.Where(report =>
+                (!string.Equals(report.Key, "BlackItemSalesReport", StringComparison.OrdinalIgnoreCase) || SessionContext.IsAdmin) &&
+                (category == CashInHandReportCategory
+                    ? report.Key == "CashBankBook" || report.Key == "DatewiseCashInHandReport"
+                    : report.Category == category && (!returnsOnly || report.IsReturnReport))).ToArray();
 
         internal void ShowReportTiles(string category, ExecutiveKpiModel dashboard, bool returnsOnly = false)
         {
@@ -7721,6 +7753,8 @@ namespace PosBranch_Win
                     return (purple, null, "Review sales invoice activity");
                 case "ItemwiseSalesSummaryReport":
                     return (blue, null, "Summarize quantities and sales by item");
+                case "BlackItemSalesReport":
+                    return (purple, null, "Black item sales (item-wise & bill-wise, Admin only)");
                 case "CustomerwiseSalesSummaryReport":
                     return (blue, null, "Compare sales by customer");
                 case "SalesmanwiseSalesSummaryReport":
