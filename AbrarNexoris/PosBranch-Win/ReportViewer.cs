@@ -151,20 +151,36 @@ namespace PosBranch_Win
                     using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
                     {
                         adapt.Fill(dt);
-                        if (dt.Rows.Count == 0)
-                        {
-                            return false;
-                        }
-
-                        rpt.SetDataSource(dt);
                     }
                 }
 
+                if (dt.Rows.Count == 0)
+                {
+                    return false;
+                }
+
+                var splitInfo = GetBillBlackSplitInfo(billNo);
+                if (splitInfo.HasBlackItems)
+                {
+                    if (!splitInfo.HasNormalItems)
+                    {
+                        MessageBox.Show(
+                            $"Bill {billNo} contains only black items.\nNormal Total: 0.00\nBlack Total: {splitInfo.BlackTotal:N2}\nGrand Total: {splitInfo.BlackTotal:N2}",
+                            "Black Item Summary",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Information);
+                        return true;
+                    }
+
+                    dt = FilterNormalRowsForPrint(dt, splitInfo);
+                }
+
+                rpt.SetDataSource(dt);
                 setReportConnection(rpt);
                 SetMainReportParameter(rpt, "@BillNo", billNo);
                 SetMainReportParameter(rpt, "@BranchId", SessionContext.BranchId);
                 SetMainReportParameter(rpt, "@_Operations", "GETBILL");
-                HandleSubreportParameters(rpt, billNo);
+                HandleSubreportParameters(rpt, billNo, splitInfo.HasBlackItems ? splitInfo.NormalTotal : (double?)null);
                 PreviewReport(rpt, $"Print Preview - Bill {billNo}");
                 return true;
             }
@@ -459,55 +475,45 @@ namespace PosBranch_Win
                     using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
                     {
                         adapt.Fill(dt);
-                        rpt.SetDataSource(dt);
                     }
                 }
 
-                setReportConnection(rpt);
-
-                // Set main report parameters
-                SetMainReportParameter(rpt, "@BillNo", BillNo);
-                SetMainReportParameter(rpt, "@BranchId", SessionContext.BranchId);
-                SetMainReportParameter(rpt, "@_Operations", "GETBILL");
-
-                // Handle subreport parameters
-                HandleSubreportParameters(rpt, BillNo);
-
-                // Prevent printing invoices to barcode printers if Windows changed the default printer
-                try
+                if (dt.Rows.Count == 0)
                 {
-                    string currentPrinter = rpt.PrintOptions.PrinterName;
-                    if (string.IsNullOrEmpty(currentPrinter))
-                    {
-                        currentPrinter = new System.Drawing.Printing.PrinterSettings().PrinterName;
-                    }
-
-                    if (!string.IsNullOrEmpty(currentPrinter) &&
-                       (currentPrinter.IndexOf("snbc", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        currentPrinter.IndexOf("lpneo", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        currentPrinter.IndexOf("tvse", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        currentPrinter.IndexOf("bple", StringComparison.OrdinalIgnoreCase) >= 0))
-                    {
-                        foreach (string printer in System.Drawing.Printing.PrinterSettings.InstalledPrinters)
-                        {
-                            if (printer.IndexOf("snbc", StringComparison.OrdinalIgnoreCase) < 0 &&
-                                printer.IndexOf("lpneo", StringComparison.OrdinalIgnoreCase) < 0 &&
-                                printer.IndexOf("tvse", StringComparison.OrdinalIgnoreCase) < 0 &&
-                                printer.IndexOf("bple", StringComparison.OrdinalIgnoreCase) < 0)
-                            {
-                                rpt.PrintOptions.PrinterName = printer;
-                                break;
-                            }
-                        }
-                    }
+                    return;
                 }
-                catch (Exception)
+
+                var splitInfo = GetBillBlackSplitInfo(BillNo);
+                string selectedPrinter = ResolveInvoicePrinterName();
+
+                if (!splitInfo.HasBlackItems || splitInfo.HasNormalItems)
                 {
-                    // Ignore printer enumeration errors
+                    DataTable print1Dt = splitInfo.HasBlackItems ? FilterNormalRowsForPrint(dt, splitInfo) : dt;
+                    rpt.SetDataSource(print1Dt);
+
+                    setReportConnection(rpt);
+
+                    // Set main report parameters
+                    SetMainReportParameter(rpt, "@BillNo", BillNo);
+                    SetMainReportParameter(rpt, "@BranchId", SessionContext.BranchId);
+                    SetMainReportParameter(rpt, "@_Operations", "GETBILL");
+
+                    // Handle subreport parameters
+                    HandleSubreportParameters(rpt, BillNo, splitInfo.HasBlackItems ? splitInfo.NormalTotal : (double?)null);
+
+                    if (!string.IsNullOrEmpty(selectedPrinter))
+                    {
+                        rpt.PrintOptions.PrinterName = selectedPrinter;
+                    }
+
+                    // Print directly (no need to set ReportSource for preview when printing)
+                    rpt.PrintToPrinter(1, false, 0, 0);
                 }
 
-                // Print directly (no need to set ReportSource for preview when printing)
-                rpt.PrintToPrinter(1, false, 0, 0);
+                if (splitInfo.HasBlackItems)
+                {
+                    PrintBlackSummarySlip(BillNo, splitInfo.BillDate, splitInfo.NormalTotal, splitInfo.BlackTotal, selectedPrinter);
+                }
             }
             catch (TypeInitializationException tiEx)
             {
@@ -543,7 +549,7 @@ namespace PosBranch_Win
         /// </summary>
         /// <param name="reportDoc">The main Crystal Report document</param>
         /// <param name="billNo">The bill number to pass to subreports</param>
-        public void HandleSubreportParameters(ReportDocument reportDoc, Int64 billNo)
+        public void HandleSubreportParameters(ReportDocument reportDoc, Int64 billNo, double? normalOnlyCap = null)
         {
             try
             {
@@ -568,12 +574,12 @@ namespace PosBranch_Win
                                 // Handle GST Summary subreport specifically
                                 if (subreportObject.SubreportName.ToLower().Contains("gstsummary"))
                                 {
-                                    HandleGSTSummarySubreport(subreportDoc, billNo);
+                                    HandleGSTSummarySubreport(subreportDoc, billNo, normalOnlyCap.HasValue);
                                 }
                                 // Handle Payment Details subreport
                                 else if (subreportObject.SubreportName.ToLower().Contains("payment"))
                                 {
-                                    HandlePaymentDetailsSubreport(subreportDoc, billNo);
+                                    HandlePaymentDetailsSubreport(subreportDoc, billNo, normalOnlyCap);
                                 }
                                 else
                                 {
@@ -598,21 +604,51 @@ namespace PosBranch_Win
         /// <summary>
         /// Handles GST Summary subreport with proper data source and parameters
         /// </summary>
-        private void HandleGSTSummarySubreport(ReportDocument subreportDoc, Int64 billNo)
+        private void HandleGSTSummarySubreport(ReportDocument subreportDoc, Int64 billNo, bool excludeBlackItems = false)
         {
             try
             {
                 // Create data source for GST Summary subreport using the stored procedure
                 DataTable gstData = new DataTable();
-                using (SqlCommand cmd = new SqlCommand("_POS_GetGSTSummary", (SqlConnection)cn.DataConnection))
+                if (excludeBlackItems)
                 {
-                    cmd.CommandType = CommandType.StoredProcedure;
-                    cmd.Parameters.AddWithValue("@BillNo", billNo);
-                    cmd.Parameters.AddWithValue("@BranchId", SessionContext.BranchId);
-
-                    using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
+                    const string normalGstSql = @"
+IF OBJECT_ID('SDetails', 'U') IS NOT NULL
+BEGIN
+    SELECT
+        ISNULL(D.TaxPer, 0) AS TaxPer,
+        SUM(ISNULL(D.BaseAmount, 0)) AS TaxableAmount,
+        SUM(ISNULL(D.TaxAmt, 0)) AS TaxAmt,
+        SUM(ISNULL(D.TotalAmount, 0)) AS TotalAmount
+    FROM SDetails D WITH (NOLOCK)
+    LEFT JOIN ItemMaster IM WITH (NOLOCK) ON D.ItemId = IM.ItemId
+    WHERE D.BillNo = @BillNo
+      AND (@BranchId = 0 OR D.BranchID = @BranchId)
+      AND ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0
+    GROUP BY ISNULL(D.TaxPer, 0);
+END";
+                    using (SqlCommand cmd = new SqlCommand(normalGstSql, (SqlConnection)cn.DataConnection))
                     {
-                        adapt.Fill(gstData);
+                        cmd.Parameters.AddWithValue("@BillNo", billNo);
+                        cmd.Parameters.AddWithValue("@BranchId", SessionContext.BranchId);
+                        using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
+                        {
+                            adapt.Fill(gstData);
+                        }
+                    }
+                }
+                else
+                {
+                    using (SqlCommand cmd = new SqlCommand("_POS_GetGSTSummary", (SqlConnection)cn.DataConnection))
+                    {
+                        cmd.CommandType = CommandType.StoredProcedure;
+                        cmd.Parameters.AddWithValue("@BillNo", billNo);
+                        cmd.Parameters.AddWithValue("@BranchId", SessionContext.BranchId);
+
+                        using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
+                        {
+                            adapt.Fill(gstData);
+                        }
                     }
                 }
 
@@ -632,7 +668,7 @@ namespace PosBranch_Win
         /// <summary>
         /// Handles Payment Details subreport with actual payment methods (UPI, Card, etc.)
         /// </summary>
-        private void HandlePaymentDetailsSubreport(ReportDocument subreportDoc, Int64 billNo)
+        private void HandlePaymentDetailsSubreport(ReportDocument subreportDoc, Int64 billNo, double? normalOnlyCap = null)
         {
             try
             {
@@ -653,12 +689,244 @@ namespace PosBranch_Win
                     }
                 }
 
+                if (normalOnlyCap.HasValue && paymentData.Rows.Count > 0)
+                {
+                    double remaining = normalOnlyCap.Value;
+                    string[] amountCols = { "Amount", "PaidAmount", "TenderedAmount", "PaymentAmount" };
+                    foreach (DataRow row in paymentData.Rows)
+                    {
+                        foreach (string col in amountCols)
+                        {
+                            if (paymentData.Columns.Contains(col) && row[col] != DBNull.Value)
+                            {
+                                double val = Convert.ToDouble(row[col]);
+                                double capped = Math.Min(val, Math.Max(0, remaining));
+                                row[col] = capped;
+                            }
+                        }
+                        if (paymentData.Columns.Contains("Amount") && row["Amount"] != DBNull.Value)
+                        {
+                            remaining -= Convert.ToDouble(row["Amount"]);
+                        }
+                    }
+                }
+
                 // Set the data source for the subreport
                 subreportDoc.SetDataSource(paymentData);
             }
             catch (Exception)
             {
                 // Silently ignore report errors to prevent crashing print flow
+            }
+        }
+
+        private sealed class BillBlackSplitInfo
+        {
+            public HashSet<int> BlackSlNos { get; } = new HashSet<int>();
+            public HashSet<long> BlackItemIds { get; } = new HashSet<long>();
+            public double NormalSubTotal { get; set; }
+            public double NormalTaxAmt { get; set; }
+            public double NormalTotal { get; set; }
+            public double BlackTotal { get; set; }
+            public DateTime BillDate { get; set; } = DateTime.Now;
+            public bool HasBlackItems => BlackSlNos.Count > 0 || BlackItemIds.Count > 0;
+            public bool HasNormalItems { get; set; }
+        }
+
+        private BillBlackSplitInfo GetBillBlackSplitInfo(long billNo)
+        {
+            var info = new BillBlackSplitInfo();
+            try
+            {
+                const string sql = @"
+IF OBJECT_ID('SDetails', 'U') IS NOT NULL
+BEGIN
+    SELECT
+        D.SlNO,
+        D.ItemId,
+        D.BillDate,
+        ISNULL(D.Amount, 0) AS Amount,
+        ISNULL(D.TaxAmt, 0) AS TaxAmt,
+        ISNULL(D.TotalAmount, 0) AS TotalAmount,
+        ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) AS IsBlackItem
+    FROM SDetails D WITH (NOLOCK)
+    LEFT JOIN ItemMaster IM WITH (NOLOCK) ON D.ItemId = IM.ItemId
+    WHERE D.BillNo = @BillNo
+      AND (@BranchId = 0 OR D.BranchID = @BranchId);
+END";
+                using (SqlCommand cmd = new SqlCommand(sql, (SqlConnection)cn.DataConnection))
+                {
+                    cmd.Parameters.AddWithValue("@BillNo", billNo);
+                    cmd.Parameters.AddWithValue("@BranchId", SessionContext.BranchId);
+                    if (cn.DataConnection.State != ConnectionState.Open)
+                        cn.DataConnection.Open();
+
+                    using (SqlDataReader rdr = cmd.ExecuteReader())
+                    {
+                        while (rdr.Read())
+                        {
+                            if (rdr["BillDate"] != DBNull.Value)
+                                info.BillDate = Convert.ToDateTime(rdr["BillDate"]);
+
+                            bool isBlack = rdr["IsBlackItem"] != DBNull.Value && Convert.ToBoolean(rdr["IsBlackItem"]);
+                            double amt = Convert.ToDouble(rdr["Amount"]);
+                            double tax = Convert.ToDouble(rdr["TaxAmt"]);
+                            double total = Convert.ToDouble(rdr["TotalAmount"]);
+
+                            if (isBlack)
+                            {
+                                if (rdr["SlNO"] != DBNull.Value)
+                                    info.BlackSlNos.Add(Convert.ToInt32(rdr["SlNO"]));
+                                if (rdr["ItemId"] != DBNull.Value)
+                                    info.BlackItemIds.Add(Convert.ToInt64(rdr["ItemId"]));
+                                info.BlackTotal += total;
+                            }
+                            else
+                            {
+                                info.HasNormalItems = true;
+                                info.NormalSubTotal += amt;
+                                info.NormalTaxAmt += tax;
+                                info.NormalTotal += total;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"GetBillBlackSplitInfo warning: {ex.Message}");
+            }
+
+            return info;
+        }
+
+        private DataTable FilterNormalRowsForPrint(DataTable source, BillBlackSplitInfo splitInfo)
+        {
+            DataTable filtered = source.Clone();
+            bool hasSlNo = source.Columns.Contains("SlNO") || source.Columns.Contains("SlNo");
+            string slNoCol = source.Columns.Contains("SlNO") ? "SlNO" : "SlNo";
+            bool hasItemId = source.Columns.Contains("ItemId") || source.Columns.Contains("ItemID");
+            string itemIdCol = source.Columns.Contains("ItemId") ? "ItemId" : "ItemID";
+
+            foreach (DataRow row in source.Rows)
+            {
+                bool isBlackRow = false;
+                if (hasSlNo && row[slNoCol] != DBNull.Value)
+                {
+                    isBlackRow = splitInfo.BlackSlNos.Contains(Convert.ToInt32(row[slNoCol]));
+                }
+                else if (hasItemId && row[itemIdCol] != DBNull.Value)
+                {
+                    isBlackRow = splitInfo.BlackItemIds.Contains(Convert.ToInt64(row[itemIdCol]));
+                }
+
+                if (!isBlackRow)
+                {
+                    DataRow newRow = filtered.NewRow();
+                    newRow.ItemArray = row.ItemArray;
+
+                    // Update header/master total columns if present so Print 1 reflects only normal items
+                    if (filtered.Columns.Contains("SubTotal")) newRow["SubTotal"] = splitInfo.NormalSubTotal;
+                    if (filtered.Columns.Contains("TaxAmt")) newRow["TaxAmt"] = splitInfo.NormalTaxAmt;
+                    if (filtered.Columns.Contains("NetAmount")) newRow["NetAmount"] = splitInfo.NormalTotal;
+                    if (filtered.Columns.Contains("GrandTotal")) newRow["GrandTotal"] = splitInfo.NormalTotal;
+                    if (filtered.Columns.Contains("TenderedAmount")) newRow["TenderedAmount"] = splitInfo.NormalTotal;
+                    if (filtered.Columns.Contains("Balance")) newRow["Balance"] = 0;
+
+                    filtered.Rows.Add(newRow);
+                }
+            }
+
+            return filtered;
+        }
+
+        private string ResolveInvoicePrinterName()
+        {
+            try
+            {
+                string currentPrinter = rpt.PrintOptions.PrinterName;
+                if (string.IsNullOrEmpty(currentPrinter))
+                {
+                    currentPrinter = new PrinterSettings().PrinterName;
+                }
+
+                if (!string.IsNullOrEmpty(currentPrinter) &&
+                   (currentPrinter.IndexOf("snbc", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    currentPrinter.IndexOf("lpneo", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    currentPrinter.IndexOf("tvse", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    currentPrinter.IndexOf("bple", StringComparison.OrdinalIgnoreCase) >= 0))
+                {
+                    foreach (string printer in PrinterSettings.InstalledPrinters)
+                    {
+                        if (printer.IndexOf("snbc", StringComparison.OrdinalIgnoreCase) < 0 &&
+                            printer.IndexOf("lpneo", StringComparison.OrdinalIgnoreCase) < 0 &&
+                            printer.IndexOf("tvse", StringComparison.OrdinalIgnoreCase) < 0 &&
+                            printer.IndexOf("bple", StringComparison.OrdinalIgnoreCase) < 0)
+                        {
+                            return printer;
+                        }
+                    }
+                }
+
+                return currentPrinter;
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
+        private void PrintBlackSummarySlip(long billNo, DateTime billDate, double normalTotal, double blackTotal, string printerName)
+        {
+            double grandTotal = normalTotal + blackTotal;
+            using (PrintDocument pd = new PrintDocument())
+            {
+                if (!string.IsNullOrEmpty(printerName))
+                {
+                    pd.PrinterSettings.PrinterName = printerName;
+                }
+
+                pd.DocumentName = $"Estimate_{billNo}";
+                pd.PrintPage += (sender, e) =>
+                {
+                    Graphics g = e.Graphics;
+                    float y = 12f;
+                    float left = 10f;
+                    float width = Math.Min(280f, e.MarginBounds.Width > 0 ? e.MarginBounds.Width : 280f);
+
+                    using (Font titleFont = new Font("Consolas", 10f, FontStyle.Bold))
+                    using (Font bodyFont = new Font("Consolas", 9.5f, FontStyle.Regular))
+                    using (Font boldFont = new Font("Consolas", 10.5f, FontStyle.Bold))
+                    {
+                        StringFormat rightAlign = new StringFormat { Alignment = StringAlignment.Far };
+                        RectangleF lineRect = new RectangleF(left, y, width, 20f);
+
+                        g.DrawString($"Bill No : {billNo}", titleFont, Brushes.Black, left, y);
+                        y += 18f;
+                        g.DrawString($"Date    : {billDate:dd-MM-yyyy hh:mm tt}", bodyFont, Brushes.Black, left, y);
+                        y += 20f;
+                        g.DrawLine(Pens.Black, left, y, left + width, y);
+                        y += 8f;
+
+                        g.DrawString("Normal Total", bodyFont, Brushes.Black, left, y);
+                        g.DrawString($"{normalTotal:N2}", bodyFont, Brushes.Black, new RectangleF(left, y, width, 18f), rightAlign);
+                        y += 20f;
+
+                        g.DrawString("Black Total", bodyFont, Brushes.Black, left, y);
+                        g.DrawString($"{blackTotal:N2}", bodyFont, Brushes.Black, new RectangleF(left, y, width, 18f), rightAlign);
+                        y += 20f;
+
+                        g.DrawLine(Pens.Black, left, y, left + width, y);
+                        y += 8f;
+
+                        g.DrawString("Grand Total", boldFont, Brushes.Black, left, y);
+                        g.DrawString($"{grandTotal:N2}", boldFont, Brushes.Black, new RectangleF(left, y, width, 22f), rightAlign);
+                    }
+
+                    e.HasMorePages = false;
+                };
+
+                pd.Print();
             }
         }
 

@@ -127,6 +127,15 @@ namespace Repository.ReportRepository
                             }
 
                             // Link details to master
+                            reportData.Details = FilterOutBlackDetails(billNo, reportData.Details);
+                            if (reportData.Master != null && reportData.Details != null)
+                            {
+                                reportData.Master.SubTotal = reportData.Details.Sum(d => d.Amount);
+                                reportData.Master.TaxAmt = reportData.Details.Sum(d => d.TaxAmt);
+                                reportData.Master.NetAmount = reportData.Details.Sum(d => d.TotalAmount);
+                                reportData.Master.Profit = reportData.Details.Sum(d => d.Profit);
+                            }
+
                             if (reportData.Master != null)
                             {
                                 reportData.Master.Details = reportData.Details;
@@ -196,6 +205,8 @@ namespace Repository.ReportRepository
                                     Profit = Convert.ToDouble(row["Profit"])
                                 });
                             }
+
+                            bills = FilterAndAdjustBlackBills(bills, branchId);
                         }
                     }
                 }
@@ -210,6 +221,130 @@ namespace Repository.ReportRepository
             }
 
             return bills;
+        }
+
+        private List<SalesReportDetail> FilterOutBlackDetails(int billNo, List<SalesReportDetail> details)
+        {
+            if (details == null || details.Count == 0)
+                return details;
+
+            try
+            {
+                var blackSlNos = new HashSet<int>();
+                const string sql = @"
+IF OBJECT_ID('SDetails', 'U') IS NOT NULL
+BEGIN
+    SELECT DISTINCT D.SlNO
+    FROM SDetails D WITH (NOLOCK)
+    LEFT JOIN ItemMaster IM WITH (NOLOCK) ON D.ItemId = IM.ItemId
+    WHERE D.BillNo = @BillNo
+      AND ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 1;
+END";
+                using (SqlCommand cmd = new SqlCommand(sql, (SqlConnection)DataConnection))
+                {
+                    cmd.Parameters.AddWithValue("@BillNo", billNo);
+                    using (SqlDataReader rdr = cmd.ExecuteReader())
+                    {
+                        while (rdr.Read())
+                        {
+                            if (rdr[0] != DBNull.Value)
+                                blackSlNos.Add(Convert.ToInt32(rdr[0]));
+                        }
+                    }
+                }
+
+                if (blackSlNos.Count > 0)
+                {
+                    return details.Where(d => !blackSlNos.Contains(d.SlNo)).ToList();
+                }
+            }
+            catch
+            {
+                // Keep original details if schema check fails
+            }
+
+            return details;
+        }
+
+        private List<SalesReportMaster> FilterAndAdjustBlackBills(List<SalesReportMaster> bills, int branchId)
+        {
+            if (bills == null || bills.Count == 0)
+                return bills;
+
+            try
+            {
+                string billList = string.Join(",", bills.Select(b => b.BillNo).Distinct());
+                if (string.IsNullOrEmpty(billList))
+                    return bills;
+
+                string sql = $@"
+IF OBJECT_ID('SDetails', 'U') IS NOT NULL
+BEGIN
+    SELECT
+        D.BillNo,
+        SUM(CASE WHEN ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0 THEN 1 ELSE 0 END) AS NormalCount,
+        SUM(CASE WHEN ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0 THEN ISNULL(D.Amount, 0) ELSE 0 END) AS NormalSubTotal,
+        SUM(CASE WHEN ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0 THEN ISNULL(D.TaxAmt, 0) ELSE 0 END) AS NormalTaxAmt,
+        SUM(CASE WHEN ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0 THEN ISNULL(D.TotalAmount, 0) ELSE 0 END) AS NormalNetAmount,
+        SUM(CASE WHEN ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0 THEN ISNULL(D.MarginAmt, 0) ELSE 0 END) AS NormalProfit
+    FROM SDetails D WITH (NOLOCK)
+    LEFT JOIN ItemMaster IM WITH (NOLOCK) ON D.ItemId = IM.ItemId
+    WHERE D.BillNo IN ({billList})
+      AND (@BranchId = 0 OR D.BranchID = @BranchId)
+    GROUP BY D.BillNo;
+END";
+                var summaryByBill = new Dictionary<int, NormalBillSummary>();
+                using (SqlCommand cmd = new SqlCommand(sql, (SqlConnection)DataConnection))
+                {
+                    cmd.Parameters.AddWithValue("@BranchId", branchId);
+                    using (SqlDataReader rdr = cmd.ExecuteReader())
+                    {
+                        while (rdr.Read())
+                        {
+                            int bNo = Convert.ToInt32(rdr["BillNo"]);
+                            summaryByBill[bNo] = new NormalBillSummary
+                            {
+                                NormalCount = Convert.ToInt32(rdr["NormalCount"]),
+                                SubTotal = Convert.ToDouble(rdr["NormalSubTotal"]),
+                                TaxAmt = Convert.ToDouble(rdr["NormalTaxAmt"]),
+                                NetAmt = Convert.ToDouble(rdr["NormalNetAmount"]),
+                                Profit = Convert.ToDouble(rdr["NormalProfit"])
+                            };
+                        }
+                    }
+                }
+
+                var result = new List<SalesReportMaster>(bills.Count);
+                foreach (var bill in bills)
+                {
+                    NormalBillSummary s;
+                    if (summaryByBill.TryGetValue(bill.BillNo, out s))
+                    {
+                        if (s.NormalCount <= 0)
+                            continue; // Pure black-item bill: hide completely
+
+                        bill.SubTotal = s.SubTotal;
+                        bill.TaxAmt = s.TaxAmt;
+                        bill.NetAmount = s.NetAmt;
+                        bill.Profit = s.Profit;
+                    }
+                    result.Add(bill);
+                }
+                return result;
+            }
+            catch
+            {
+                return bills;
+            }
+        }
+
+        private sealed class NormalBillSummary
+        {
+            public int NormalCount { get; set; }
+            public double SubTotal { get; set; }
+            public double TaxAmt { get; set; }
+            public double NetAmt { get; set; }
+            public double Profit { get; set; }
         }
     }
 }
