@@ -1,4 +1,4 @@
-using ModelClass;
+﻿using ModelClass;
 using ModelClass.Report;
 using PosBranch_Win.Accounts;
 using PosBranch_Win.Master;
@@ -88,6 +88,7 @@ namespace PosBranch_Win
             new ReportNavigatorDefinition("Sales", "Sales Profit", "SalesProfit"),
             new ReportNavigatorDefinition("Sales", "Salesman Incentive Report", "SalesmanIncentiveReport"),
             new ReportNavigatorDefinition("Sales", "Salesman Stock Report", "SalesmanStockReport"),
+            new ReportNavigatorDefinition("Sales", "Salesman Report", "SalesmanGroupItemReport"),
             new ReportNavigatorDefinition("Sales", "Sales Hold Report", "SalesHoldReport"),
             new ReportNavigatorDefinition("Sales", "Daily Sales", "DSales"),
             new ReportNavigatorDefinition("Sales", "Counter Report", "CounterReport"),
@@ -1260,6 +1261,19 @@ namespace PosBranch_Win
             form?.LoadFromQuotation(quotationId);
         }
 
+        internal void OpenSalesmanPurchaseDraft(string salesmanName,
+            IReadOnlyList<(int ItemId, string ItemName, string Unit, string Barcode, decimal Quantity)> details)
+        {
+            string baseTitle = $"Purchase - {salesmanName}";
+            string title = baseTitle;
+            int number = 2;
+            while (tabControlMain.Tabs.Cast<Infragistics.Win.UltraWinTabControl.UltraTab>().Any(tab => tab.Text == title))
+                title = $"{baseTitle} ({number++})";
+
+            if (OpenOrActivateFormTab(new FrmPurchase(), title, "Purchase") is FrmPurchase form)
+                form.LoadSalesmanPurchaseItems(details);
+        }
+
         internal void OpenDashboardPurchaseDetails(ExecutiveKpiModel dashboard)
         {
             const string reportKey = "Purchase Details";
@@ -1385,7 +1399,7 @@ namespace PosBranch_Win
                 if (!SessionContext.IsAdmin && formToOpen != null)
                 {
                     string formTypeName = formToOpen.GetType().Name;
-                    string checkTabKey = tabName;
+                    string checkTabKey = formToOpen is FrmPurchase && toolKey == "Purchase" ? toolKey : tabName;
                     if (formToOpen is Reports.SalesReports.SalesReturnReport || string.Equals(tabName, "SalesReturn", StringComparison.OrdinalIgnoreCase))
                     {
                         checkTabKey = "salesreturnreport";
@@ -1825,7 +1839,8 @@ namespace PosBranch_Win
         {
             var group = ultraToolbarsManager1.Ribbon.Tabs["ribbon1"].Groups["ItemMasterGroup"];
             foreach (var entry in new[] { new { Key = "SalesmanMaster", Caption = "Salesman Master" },
-                new { Key = "SalesmanStockReport", Caption = "Salesman Stock Report" } })
+                new { Key = "SalesmanStockReport", Caption = "Salesman Stock Report" },
+                new { Key = "SalesmanGroupItemReport", Caption = "Salesman Report" } })
             {
                 if (!ultraToolbarsManager1.Tools.Exists(entry.Key))
                 {
@@ -3682,6 +3697,11 @@ namespace PosBranch_Win
 
         private void ultraToolbarsManager1_ToolClick_1(object sender, Infragistics.Win.UltraWinToolbars.ToolClickEventArgs e)
         {
+            if (e.Tool.Key == "SalesmanGroupItemReport")
+            {
+                OpenFormInTabSafe(new Reports.FinancialReports.frmSalesmanReport(), "Salesman Report");
+                return;
+            }
             if (e.Tool.Key == "SalesmanStockReport")
             {
                 OpenFormInTabSafe(new Master.frmSalesmanStockReport(), "Salesman Stock Report");
@@ -7517,6 +7537,7 @@ namespace PosBranch_Win
                     keyToExecute == "ItemwiseSalesSummaryReport" ||
                     keyToExecute == "SalesmanIncentiveReport" ||
                     keyToExecute == "SalesmanStockReport" ||
+                    keyToExecute == "SalesmanGroupItemReport" ||
                     keyToExecute == "SalesHoldReport" ||
                     keyToExecute == "CounterReport" ||
                     keyToExecute == "ShiftReconciliationReport" ||
@@ -7726,6 +7747,8 @@ namespace PosBranch_Win
                     return (teal, null, "Review profit on sales");
                 case "SalesmanIncentiveReport":
                     return (teal, null, "Review salesperson incentives");
+                case "SalesmanGroupItemReport":
+                    return (teal, null, "Review group and item sales, profit and stock");
                 case "SalesmanStockReport":
                     return (teal, null, "Review assigned stock and earnings");
                 case "SalesHoldReport":

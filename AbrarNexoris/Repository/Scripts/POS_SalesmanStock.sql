@@ -299,7 +299,8 @@ END;
 GO
 IF OBJECT_ID(N'dbo.POS_SalesmanStockReport',N'P') IS NULL EXEC(N'CREATE PROCEDURE dbo.POS_SalesmanStockReport AS RETURN 0');
 GO
-ALTER PROCEDURE dbo.POS_SalesmanStockReport @CompanyId int,@BranchId int,@SalesmanId int,@FromDate date=NULL,@ToDate date=NULL,@ItemId bigint=NULL
+ALTER PROCEDURE dbo.POS_SalesmanStockReport @CompanyId int,@BranchId int,@SalesmanId int,@FromDate date=NULL,@ToDate date=NULL,
+    @ItemId bigint=NULL,@IncludeHeldDetails bit=0
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -357,6 +358,86 @@ BEGIN
     LEFT JOIN dbo.SalesmanLegacyHoldBalance legacy ON legacy.CompanyId=@CompanyId AND legacy.BranchId=@BranchId AND legacy.ItemId=@ItemId
     WHERE @ItemId IS NOT NULL;
 
+    IF @IncludeHeldDetails=1
+        SELECT l.DocumentId,m.CreatedOn AS HeldOn,im.Description AS ItemName,im.Barcode,l.ReservedDelta AS HeldQty,
+            l.ItemId,l.FinYearId,l.SourceType
+        FROM dbo.SalesmanDocumentLine l
+        JOIN dbo.SalesmanStockMovement m ON m.MovementId=l.MovementId
+        LEFT JOIN dbo.ItemMaster im ON im.ItemId=l.ItemId
+        WHERE l.CompanyId=@CompanyId AND l.BranchId=@BranchId AND l.SalesmanId=@SalesmanId
+            AND l.SourceType='SALE' AND l.ReservedDelta>0 AND (@ItemId IS NULL OR l.ItemId=@ItemId)
+        ORDER BY m.CreatedOn DESC,l.DocumentId,l.[LineNo];
+
+END;
+GO
+IF OBJECT_ID(N'dbo.POS_SalesmanGroupItemReport',N'P') IS NULL EXEC(N'CREATE PROCEDURE dbo.POS_SalesmanGroupItemReport AS RETURN 0');
+GO
+ALTER PROCEDURE dbo.POS_SalesmanGroupItemReport @CompanyId int,@BranchId int,@SalesmanId int=0,@FromDate date,@ToDate date
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF @FromDate>@ToDate THROW 51006,'Invalid report date range.',1;
+    -- Period activity and current stock are separate facts, so stock is never multiplied by invoice lines.
+    SELECT m.SalesmanId,NULLIF(m.ItemId,CONVERT(bigint,0)) ItemId,ISNULL(im.GroupId,0) GroupId,
+      CASE WHEN m.SourceType='SALE' THEN -m.QtyDelta ELSE CONVERT(decimal(19,4),0) END SoldQty,
+      CASE WHEN m.SourceType='RETURN' THEN m.QtyDelta ELSE 0 END ReturnedQty,
+      CASE WHEN m.SourceType='TRANSFER' THEN m.QtyDelta ELSE 0 END NetAssignedQty,
+      CASE WHEN m.SourceType='ADJUSTMENT' THEN m.QtyDelta ELSE 0 END AdjustmentQty,
+      CASE WHEN m.QtyDelta>0 THEN m.QtyDelta ELSE 0 END StockIn,
+      CASE WHEN m.QtyDelta<0 THEN -m.QtyDelta ELSE 0 END StockOut,
+      CASE WHEN m.SourceType='SALE' THEN m.SalesValue ELSE 0 END SalesValue,
+      CASE WHEN m.SourceType='RETURN' THEN -m.SalesValue ELSE 0 END ReturnValue,
+      m.SalesValue NetSales,m.CostValue CostValue,m.Commission,m.Incentive,
+      CONVERT(decimal(19,4),0) CurrentStock,CONVERT(decimal(19,4),0) HeldQty,CONVERT(decimal(19,4),0) StockValue,
+      CASE WHEN m.SourceType='SALE' AND m.QtyDelta<0 AND l.MovementId IS NOT NULL THEN CONCAT(m.FinYearId,':',m.DocumentId) END SaleDoc
+    INTO #Facts
+    FROM dbo.SalesmanStockMovement m
+    LEFT JOIN dbo.ItemMaster im ON im.ItemId=m.ItemId
+    LEFT JOIN dbo.SalesmanDocumentLine l ON l.MovementId=m.MovementId
+    WHERE m.CompanyId=@CompanyId AND m.BranchId=@BranchId AND m.SalesmanId>0
+      AND (@SalesmanId=0 OR m.SalesmanId=@SalesmanId)
+      AND m.CreatedOn>=@FromDate AND m.CreatedOn<DATEADD(day,1,@ToDate);
+
+    INSERT #Facts
+    SELECT b.SalesmanId,b.ItemId,ISNULL(im.GroupId,0),0,0,0,0,0,0,0,0,0,0,0,0,
+      b.StockQty,b.ReservedQty,b.StockQty*ISNULL(p.Cost,0),NULL
+    FROM dbo.SalesmanStockBalance b
+    LEFT JOIN dbo.ItemMaster im ON im.ItemId=b.ItemId
+    OUTER APPLY(SELECT MAX(CONVERT(decimal(19,4),ps.Cost)) Cost FROM dbo.PriceSettings ps
+      WHERE ps.CompanyId=b.CompanyId AND ps.BranchId=b.BranchId AND ps.ItemId=b.ItemId AND ps.UnitId=im.BaseUnitId) p
+    WHERE b.CompanyId=@CompanyId AND b.BranchId=@BranchId AND b.SalesmanId>0
+      AND (@SalesmanId=0 OR b.SalesmanId=@SalesmanId) AND (b.StockQty<>0 OR b.ReservedQty<>0);
+
+    INSERT #Facts
+    SELECT sm.SalesmanId,NULL,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,NULL
+    FROM dbo.SalesmanMaster sm WHERE sm.CompanyId=@CompanyId AND sm.BranchId=@BranchId
+      AND (@SalesmanId=0 OR sm.SalesmanId=@SalesmanId)
+      AND NOT EXISTS(SELECT 1 FROM #Facts f WHERE f.SalesmanId=sm.SalesmanId);
+
+    SELECT GROUPING_ID(GroupId,ItemId) ReportLevel,SalesmanId,ISNULL(GroupId,0) GroupId,ISNULL(ItemId,0) ItemId,
+      COUNT(DISTINCT SaleDoc) SalesCount,SUM(SoldQty) SoldQty,SUM(ReturnedQty) ReturnedQty,
+      SUM(SoldQty-ReturnedQty) NetSoldQty,SUM(SalesValue) SalesValue,SUM(ReturnValue) ReturnValue,SUM(NetSales) NetSales,
+      SUM(CostValue) CostValue,SUM(NetSales-CostValue) Profit,SUM(Commission) Commission,SUM(Incentive) Incentive,
+      SUM(NetAssignedQty) NetAssignedQty,SUM(AdjustmentQty) AdjustmentQty,SUM(StockIn) StockIn,SUM(StockOut) StockOut,
+      SUM(CurrentStock) CurrentStock,SUM(HeldQty) HeldQty,SUM(CurrentStock-HeldQty) AvailableQty,SUM(StockValue) StockValue
+    INTO #Totals
+    FROM #Facts GROUP BY GROUPING SETS ((SalesmanId),(SalesmanId,GroupId),(SalesmanId,GroupId,ItemId))
+    HAVING GROUPING(ItemId)=1 OR ItemId IS NOT NULL;
+
+    SELECT t.*, sm.SalesmanName,sm.Phone,sm.JoiningDate,sm.IsActive,sm.CancelFlag,
+      sm.CommissionPercent,sm.IncentivePercent,sm.SalesTarget,
+      ISNULL(g.GroupName,N'Unclassified') GroupName,ISNULL(im.Description,N'') ItemName,im.Barcode,
+      ISNULL(p.Unit,'') Unit,p.Cost UnitCost
+    INTO #Report FROM #Totals t JOIN dbo.SalesmanMaster sm ON sm.SalesmanId=t.SalesmanId
+    LEFT JOIN dbo.[Group] g ON g.Id=t.GroupId
+    LEFT JOIN dbo.ItemMaster im ON im.ItemId=t.ItemId
+    OUTER APPLY(SELECT TOP 1 ps.Unit,CONVERT(decimal(19,4),ps.Cost) Cost FROM dbo.PriceSettings ps
+        WHERE ps.CompanyId=@CompanyId AND ps.BranchId=@BranchId AND ps.ItemId=t.ItemId AND ps.UnitId=im.BaseUnitId) p;
+
+    SELECT * FROM #Report WHERE ReportLevel=3 ORDER BY SalesmanName;
+    SELECT r.* FROM #Report r WHERE ReportLevel=1 AND EXISTS(SELECT 1 FROM #Report i WHERE i.ReportLevel=0 AND i.SalesmanId=r.SalesmanId AND i.GroupId=r.GroupId)
+      ORDER BY SalesmanName,GroupName;
+    SELECT * FROM #Report WHERE ReportLevel=0 ORDER BY SalesmanName,GroupName,ItemName;
 END;
 GO
 IF OBJECT_ID(N'dbo.POS_SalesmanAssignmentItems',N'P') IS NULL EXEC(N'CREATE PROCEDURE dbo.POS_SalesmanAssignmentItems AS RETURN 0');

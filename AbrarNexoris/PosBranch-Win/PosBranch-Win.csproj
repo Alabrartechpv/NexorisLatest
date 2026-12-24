@@ -1573,6 +1573,7 @@
     <Compile Include="Transaction\frmSalesReturn.Designer.cs">
       <DependentUpon>frmSalesReturn.cs</DependentUpon>
     </Compile>
+    <Compile Include="Reports\FinancialReports\frmSalesmanReport.cs"><SubType>Form</SubType></Compile>
     <Compile Include="Master\frmSalesmanStockReport.cs">
       <SubType>Form</SubType>
     </Compile>
