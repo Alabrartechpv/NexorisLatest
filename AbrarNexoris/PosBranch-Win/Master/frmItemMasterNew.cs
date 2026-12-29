@@ -758,7 +758,7 @@ namespace PosBranch_Win.Master
             return chkBlackItem != null && chkBlackItem.Checked;
         }
 
-        private void SetIsBlackItem(bool isBlack)
+        public void SetIsBlackItem(bool isBlack)
         {
             EnsureBlackItemCheckbox();
             if (chkBlackItem != null)
