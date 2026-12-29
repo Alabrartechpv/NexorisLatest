@@ -909,8 +909,6 @@ END";
                     }
                     float nameWidth = columnRight - left;
 
-                    graphics.DrawString($"Bill No  {billNo}", boldFont, Brushes.Black, left, y);
-                    y += lineHeight;
                     graphics.DrawString($"Date  {splitInfo.BillDate:dd-MM-yyyy hh:mm tt}", bodyFont, Brushes.Black, left, y);
                     y += lineHeight + 4f;
                     graphics.DrawString("Item", boldFont, Brushes.Black, left, y);
