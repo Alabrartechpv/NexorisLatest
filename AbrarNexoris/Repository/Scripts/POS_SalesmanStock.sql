@@ -71,6 +71,12 @@ BEGIN
         PRIMARY KEY(CompanyId,BranchId,FinYearId,SourceType,DocumentId,[LineNo])
     );
 END;
+IF COL_LENGTH(N'dbo.SalesmanStockMovement',N'CounterId') IS NULL
+    ALTER TABLE dbo.SalesmanStockMovement ADD CounterId int NULL,ActivityAction nvarchar(30) NULL;
+IF COL_LENGTH(N'dbo.SalesmanStockMovement',N'TaxAmt') IS NULL
+    ALTER TABLE dbo.SalesmanStockMovement ADD TaxPercent decimal(9,4) NULL,TaxAmt decimal(19,4) NULL,TaxType nvarchar(40) NULL,OtherTaxAmt decimal(19,4) NULL;
+IF COL_LENGTH(N'dbo.SalesmanDocumentLine',N'TaxAmt') IS NULL
+    ALTER TABLE dbo.SalesmanDocumentLine ADD TaxPercent decimal(9,4) NULL,TaxAmt decimal(19,4) NULL,TaxType nvarchar(40) NULL,OtherTaxAmt decimal(19,4) NULL;
 IF OBJECT_ID(N'dbo.SalesmanSettlement', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.SalesmanSettlement
@@ -217,7 +223,7 @@ IF OBJECT_ID(N'dbo.POS_SalesmanStockAssignment',N'P') IS NULL EXEC(N'CREATE PROC
 GO
 ALTER PROCEDURE dbo.POS_SalesmanStockAssignment
     @CompanyId int,@BranchId int,@FinYearId int,@UserId int,@FromSalesmanId int,@ToSalesmanId int,
-    @ItemId bigint,@Qty decimal(19,4),@Remarks nvarchar(500),@RequestId uniqueidentifier,@RemoveAll bit=0
+    @ItemId bigint,@Qty decimal(19,4),@Remarks nvarchar(500),@RequestId uniqueidentifier,@RemoveAll bit=0,@CounterId int=NULL,@ActivityAction nvarchar(30)=NULL
 AS
 BEGIN
     SET NOCOUNT ON; SET XACT_ABORT ON;
@@ -258,8 +264,10 @@ BEGIN
     SET @AssignmentId=SCOPE_IDENTITY();
     INSERT dbo.SalesmanStockAssignmentDetails VALUES(@AssignmentId,@ItemId,@Qty,@Cost);
     INSERT dbo.SalesmanStockMovement(CompanyId,BranchId,FinYearId,SalesmanId,ItemId,SourceType,DocumentId,[LineNo],
-        QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive,Reason,UserId)
-    SELECT @CompanyId,@BranchId,@FinYearId,v.Id,@ItemId,'TRANSFER',@AssignmentId,1,v.Qty,0,@Cost,0,0,0,0,@Remarks,@UserId
+        QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive,Reason,UserId,CounterId,ActivityAction)
+    SELECT @CompanyId,@BranchId,@FinYearId,v.Id,@ItemId,'TRANSFER',@AssignmentId,1,v.Qty,0,@Cost,0,0,0,0,@Remarks,@UserId,NULLIF(@CounterId,0),
+      COALESCE(@ActivityAction,CASE WHEN @RemoveAll=1 THEN N'Removed' WHEN @FromSalesmanId=0 THEN N'Assigned'
+          WHEN @ToSalesmanId=0 THEN N'Returned to General' ELSE N'Transferred' END)
     FROM (VALUES(@FromSalesmanId,-@Qty),(@ToSalesmanId,@Qty)) v(Id,Qty) WHERE v.Id>0;
     UPDATE m SET BalanceAfter=b.StockQty FROM dbo.SalesmanStockMovement m
     JOIN dbo.SalesmanStockBalance b ON b.CompanyId=m.CompanyId AND b.BranchId=m.BranchId AND b.SalesmanId=m.SalesmanId AND b.ItemId=m.ItemId
@@ -271,7 +279,7 @@ GO
 IF OBJECT_ID(N'dbo.POS_SalesmanSetAssignedQty',N'P') IS NULL EXEC(N'CREATE PROCEDURE dbo.POS_SalesmanSetAssignedQty AS RETURN 0');
 GO
 ALTER PROCEDURE dbo.POS_SalesmanSetAssignedQty @CompanyId int,@BranchId int,@FinYearId int,@UserId int,
-    @SalesmanId int,@ItemId bigint,@Quantity decimal(19,4),@Add bit=0,@Remarks nvarchar(500),@RequestId uniqueidentifier
+    @SalesmanId int,@ItemId bigint,@Quantity decimal(19,4),@Add bit=0,@Remarks nvarchar(500),@RequestId uniqueidentifier,@CounterId int=NULL
 AS
 BEGIN
     SET NOCOUNT ON; SET XACT_ABORT ON;
@@ -287,12 +295,15 @@ BEGIN
     IF ISNULL(@Stock,0)<=0 THROW 51006,'This item has no remaining assigned stock. Refresh the grid.',1;
     SET @Delta=CASE WHEN @Add=1 THEN @Quantity ELSE @Quantity-@Stock END;
     IF @Stock+@Delta<@Held THROW 51004,'Release held bills before reducing assigned stock below its reserved quantity.',1;
+    DECLARE @ActivityAction nvarchar(30)=CASE WHEN @Add=1 THEN N'Quantity Added' WHEN @Quantity=0 THEN N'Removed' ELSE N'Quantity Edited' END;
     IF @Delta>0
-        EXEC dbo.POS_SalesmanStockAssignment @CompanyId,@BranchId,@FinYearId,@UserId,0,@SalesmanId,@ItemId,@Delta,@Remarks,@RequestId;
+        EXEC dbo.POS_SalesmanStockAssignment @CompanyId,@BranchId,@FinYearId,@UserId,0,@SalesmanId,@ItemId,@Delta,@Remarks,@RequestId,
+            @CounterId=@CounterId,@ActivityAction=@ActivityAction;
     IF @Delta<0
     BEGIN
         SET @Delta=-@Delta;
-        EXEC dbo.POS_SalesmanStockAssignment @CompanyId,@BranchId,@FinYearId,@UserId,@SalesmanId,0,@ItemId,@Delta,@Remarks,@RequestId;
+        EXEC dbo.POS_SalesmanStockAssignment @CompanyId,@BranchId,@FinYearId,@UserId,@SalesmanId,0,@ItemId,@Delta,@Remarks,@RequestId,
+            @CounterId=@CounterId,@ActivityAction=@ActivityAction;
     END;
     COMMIT;
 END;
@@ -329,12 +340,22 @@ BEGIN
     WHERE ps.CompanyId=@CompanyId AND ps.BranchId=@BranchId AND (@ItemId IS NULL OR im.ItemId=@ItemId)
       AND (@SalesmanId=0 OR @ItemId IS NOT NULL OR b.ItemId IS NOT NULL)
     ORDER BY im.Description OPTION(RECOMPILE);
-    SELECT m.CreatedOn,m.SourceType,m.DocumentId,m.[LineNo],m.FinYearId,m.ItemId,im.Description ItemName,
+    SELECT m.CreatedOn,m.SourceType,
+      COALESCE(m.ActivityAction,CASE WHEN m.ReversesMovementId IS NOT NULL THEN N'Reversed'
+          WHEN m.SourceType='TRANSFER' AND m.QtyDelta>0 THEN N'Stock In' WHEN m.SourceType='TRANSFER' THEN N'Stock Out'
+          WHEN m.ReservedDelta>0 THEN N'Held' ELSE N'Recorded' END) ActivityAction,
+      COALESCE(NULLIF(u.UserName,''),CONVERT(nvarchar(20),m.UserId),N'Unrecorded') UserName,
+      COALESCE(NULLIF(c.CounterName,''),CONVERT(nvarchar(20),m.CounterId),N'Unrecorded') CounterName,
+      m.DocumentId,m.[LineNo],m.FinYearId,m.ItemId,im.Description ItemName,
       m.SalesmanId,sm.SalesmanName,CASE WHEN m.QtyDelta>0 THEN m.QtyDelta ELSE 0 END StockIn,
       CASE WHEN m.QtyDelta<0 THEN -m.QtyDelta ELSE 0 END StockOut,m.ReservedDelta,m.BalanceAfter,
-      m.UnitCost,m.SalesValue,m.CostValue,m.SalesValue-m.CostValue AS Profit,m.Commission,m.Incentive,m.Reason,m.UserId,m.ReversesMovementId
+      m.UnitCost,m.SalesValue,m.TaxPercent,m.TaxAmt,CASE WHEN LOWER(m.TaxType)='incl' THEN 'Inclusive' WHEN LOWER(m.TaxType)='excl' THEN 'Exclusive' ELSE m.TaxType END TaxType,
+      CASE WHEN m.TaxAmt IS NOT NULL THEN m.SalesValue+m.TaxAmt+ISNULL(m.OtherTaxAmt,0) END TotalSales,
+      m.CostValue,m.SalesValue-m.CostValue AS Profit,m.Commission,m.Incentive,m.Reason,m.UserId,m.CounterId,m.ReversesMovementId
     FROM dbo.SalesmanStockMovement m LEFT JOIN dbo.ItemMaster im ON im.ItemId=m.ItemId
     LEFT JOIN dbo.SalesmanMaster sm ON sm.SalesmanId=m.SalesmanId
+    LEFT JOIN dbo.Users u ON u.CompanyId=m.CompanyId AND u.UserId=m.UserId
+    LEFT JOIN dbo.CounterMaster c ON c.CounterId=m.CounterId
     WHERE m.CompanyId=@CompanyId AND m.BranchId=@BranchId AND (@SalesmanId=0 OR m.SalesmanId=@SalesmanId)
       AND (@ItemId IS NULL OR m.ItemId=@ItemId) AND (@FromDate IS NULL OR m.CreatedOn>=@FromDate)
       AND (@ToDate IS NULL OR m.CreatedOn<DATEADD(day,1,@ToDate))
@@ -406,13 +427,8 @@ BEGIN
     OUTER APPLY(SELECT MAX(CONVERT(decimal(19,4),ps.Cost)) Cost FROM dbo.PriceSettings ps
       WHERE ps.CompanyId=b.CompanyId AND ps.BranchId=b.BranchId AND ps.ItemId=b.ItemId AND ps.UnitId=im.BaseUnitId) p
     WHERE b.CompanyId=@CompanyId AND b.BranchId=@BranchId AND b.SalesmanId>0
-      AND (@SalesmanId=0 OR b.SalesmanId=@SalesmanId) AND (b.StockQty<>0 OR b.ReservedQty<>0);
-
-    INSERT #Facts
-    SELECT sm.SalesmanId,NULL,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,NULL
-    FROM dbo.SalesmanMaster sm WHERE sm.CompanyId=@CompanyId AND sm.BranchId=@BranchId
-      AND (@SalesmanId=0 OR sm.SalesmanId=@SalesmanId)
-      AND NOT EXISTS(SELECT 1 FROM #Facts f WHERE f.SalesmanId=sm.SalesmanId);
+      AND (@SalesmanId=0 OR b.SalesmanId=@SalesmanId) AND (b.StockQty<>0 OR b.ReservedQty<>0)
+      AND EXISTS(SELECT 1 FROM #Facts f WHERE f.SalesmanId=b.SalesmanId AND f.ItemId=b.ItemId);
 
     SELECT GROUPING_ID(GroupId,ItemId) ReportLevel,SalesmanId,ISNULL(GroupId,0) GroupId,ISNULL(ItemId,0) ItemId,
       COUNT(DISTINCT SaleDoc) SalesCount,SUM(SoldQty) SoldQty,SUM(ReturnedQty) ReturnedQty,
@@ -439,6 +455,11 @@ BEGIN
       ORDER BY SalesmanName,GroupName;
     SELECT * FROM #Report WHERE ReportLevel=0 ORDER BY SalesmanName,GroupName,ItemName;
 END;
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1 AND major_id=OBJECT_ID(N'dbo.POS_SalesmanGroupItemReport')
+    AND minor_id=0 AND name=N'PeriodActivityOnly')
+    EXEC sys.sp_addextendedproperty @name=N'PeriodActivityOnly',@value=N'1',@level0type=N'SCHEMA',@level0name=N'dbo',
+        @level1type=N'PROCEDURE',@level1name=N'POS_SalesmanGroupItemReport';
 GO
 IF OBJECT_ID(N'dbo.POS_SalesmanAssignmentItems',N'P') IS NULL EXEC(N'CREATE PROCEDURE dbo.POS_SalesmanAssignmentItems AS RETURN 0');
 GO
@@ -523,7 +544,7 @@ IF OBJECT_ID(N'dbo.POS_SalesmanPostDocument',N'P') IS NULL EXEC(N'CREATE PROCEDU
 GO
 ALTER PROCEDURE dbo.POS_SalesmanPostDocument
     @CompanyId int,@BranchId int,@FinYearId int,@UserId int,
-    @SourceType varchar(20),@DocumentId bigint,@Sources xml=NULL,@Delete bit=0,@Hold bit=0
+    @SourceType varchar(20),@DocumentId bigint,@Sources xml=NULL,@Delete bit=0,@Hold bit=0,@CounterId int=NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -533,17 +554,17 @@ BEGIN
     INSERT @Selection SELECT n.value('@line','int'),n.value('@owner','int') FROM @Sources.nodes('/lines/line') x(n);
     DECLARE @Desired TABLE([LineNo] int PRIMARY KEY,SalesmanId int,ItemId bigint,QtyDelta decimal(19,4),ReservedDelta decimal(19,4),
         UnitCost decimal(19,4),SalesValue decimal(19,4),CostValue decimal(19,4),Commission decimal(19,4),Incentive decimal(19,4),
-        Reason nvarchar(500));
+        Reason nvarchar(500),TaxPercent decimal(9,4),TaxAmt decimal(19,4),TaxType nvarchar(40),OtherTaxAmt decimal(19,4));
     IF @Delete=0 AND @SourceType='SALE'
     BEGIN
         -- A hold reserves units; completion consumes them. The saved detail quantities are authoritative.
         ;WITH Lines AS
         (
-            SELECT SlNo,ItemId,Qty,Packing,Cost,TotalAmount,TaxAmt FROM dbo.SDetails
+            SELECT SlNo,ItemId,Qty,Packing,Cost,TotalAmount,TaxAmt,TaxPer,TaxType,ISNULL(CessAmt,0)+ISNULL(KFCessAmt,0) OtherTaxAmt FROM dbo.SDetails
             WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND FinYearId=@FinYearId AND BillNo=@DocumentId
               AND ISNULL(CancelFlag,0)=0
             UNION ALL
-            SELECT SlNo,ItemId,Qty,Packing,Cost,TotalAmount,TaxAmt FROM dbo.SDetailsHold h
+            SELECT SlNo,ItemId,Qty,Packing,Cost,TotalAmount,TaxAmt,TaxPer,TaxType,0 OtherTaxAmt FROM dbo.SDetailsHold h
             WHERE @Hold=1 AND CompanyId=@CompanyId AND BranchId=@BranchId AND FinYearId=@FinYearId AND BillNo=@DocumentId
               AND NOT EXISTS(SELECT 1 FROM dbo.SDetails d WHERE d.CompanyId=h.CompanyId AND d.BranchId=h.BranchId AND d.FinYearId=h.FinYearId AND d.BillNo=h.BillNo)
         )
@@ -552,7 +573,9 @@ BEGIN
           CASE WHEN @Hold=1 THEN 0 ELSE -q.BaseQty END,CASE WHEN @Hold=1 THEN q.BaseQty ELSE 0 END,
           ISNULL(d.Cost,0)/p.Packing,CASE WHEN @Hold=1 THEN 0 ELSE ISNULL(d.TotalAmount,0)-ISNULL(d.TaxAmt,0) END,
           CASE WHEN @Hold=1 THEN 0 ELSE ISNULL(d.Qty,0)*ISNULL(d.Cost,0) END,0,0,
-          CASE WHEN @Hold=1 THEN N'Held bill' ELSE N'Sales invoice' END
+          CASE WHEN @Hold=1 THEN N'Held bill' ELSE N'Sales invoice' END,
+          ISNULL(d.TaxPer,0),CASE WHEN @Hold=1 THEN 0 ELSE ISNULL(d.TaxAmt,0) END,d.TaxType,
+          CASE WHEN @Hold=1 THEN 0 ELSE d.OtherTaxAmt END
         FROM Lines d
         LEFT JOIN dbo.SalesmanDocumentLine old ON old.CompanyId=@CompanyId AND old.BranchId=@BranchId AND old.FinYearId=@FinYearId
           AND old.SourceType='SALE' AND old.DocumentId=@DocumentId AND old.[LineNo]=d.SlNo AND old.ItemId=d.ItemId
@@ -598,7 +621,8 @@ BEGIN
         SELECT d.SlNo,COALESCE(original.Owner,s.SalesmanId,0),d.ItemId,q.BaseQty,0,
           ISNULL(original.UnitCost,ISNULL(d.Cost,0)/p.Packing),
           -ISNULL(original.RevenuePerUnit,0)*q.BaseQty,-ISNULL(original.UnitCost,0)*q.BaseQty,
-          -ISNULL(original.CommissionPerUnit,0)*q.BaseQty,-ISNULL(original.IncentivePerUnit,0)*q.BaseQty,N'Sales return'
+          -ISNULL(original.CommissionPerUnit,0)*q.BaseQty,-ISNULL(original.IncentivePerUnit,0)*q.BaseQty,N'Sales return',
+          ISNULL(d.TaxPer,0),-ABS(ISNULL(d.TaxAmt,0)),d.TaxType,-ABS(ISNULL(d.CessAmt,0)+ISNULL(d.KFCessAmt,0))
         FROM dbo.SReturnMaster h JOIN dbo.SReturnDetails d ON d.CompanyId=h.CompanyId AND d.BranchId=h.BranchId AND d.FinYearId=h.FinYearId AND d.SReturnNo=h.SReturnNo
         LEFT JOIN @Selection s ON s.[LineNo]=d.SlNo
         CROSS APPLY(VALUES(CASE WHEN ISNULL(d.Packing,0)>0 THEN d.Packing ELSE 1 END)) p(Packing)
@@ -643,7 +667,7 @@ BEGIN
     BEGIN
         INSERT @Desired
         SELECT d.SlNo,COALESCE(s.SalesmanId,old.SalesmanId,0),d.ItemId,CONVERT(decimal(19,4),d.QtyDifference*CASE WHEN ISNULL(d.Packing,0)>0 THEN d.Packing ELSE 1 END),
-          0,ISNULL(d.Cost,0),0,0,0,0,COALESCE(NULLIF(d.Reason,''),h.Comments,'Stock adjustment')
+          0,ISNULL(d.Cost,0),0,0,0,0,COALESCE(NULLIF(d.Reason,''),h.Comments,'Stock adjustment'),NULL,NULL,NULL,NULL
         FROM dbo.StockAdjustmentMaster h JOIN dbo.StockAdjustmentDetails d ON d.StockAdjustmentMasterId=h.Id
         LEFT JOIN @Selection s ON s.[LineNo]=d.SlNo
         LEFT JOIN dbo.SalesmanDocumentLine old ON old.CompanyId=@CompanyId AND old.BranchId=@BranchId AND old.FinYearId=@FinYearId
@@ -668,33 +692,39 @@ BEGIN
         THROW 51012,'The selected salesman is unavailable in this branch.',1;
 
     IF NOT EXISTS(
-        SELECT [LineNo],SalesmanId,ItemId,QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive FROM @Desired
-        EXCEPT SELECT [LineNo],SalesmanId,ItemId,QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive
+        SELECT [LineNo],SalesmanId,ItemId,QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive,TaxPercent,TaxAmt,TaxType,OtherTaxAmt FROM @Desired
+        EXCEPT SELECT [LineNo],SalesmanId,ItemId,QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive,TaxPercent,TaxAmt,TaxType,OtherTaxAmt
         FROM dbo.SalesmanDocumentLine WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND FinYearId=@FinYearId AND SourceType=@SourceType AND DocumentId=@DocumentId)
        AND NOT EXISTS(
-        SELECT [LineNo],SalesmanId,ItemId,QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive
+        SELECT [LineNo],SalesmanId,ItemId,QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive,TaxPercent,TaxAmt,TaxType,OtherTaxAmt
         FROM dbo.SalesmanDocumentLine WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND FinYearId=@FinYearId AND SourceType=@SourceType AND DocumentId=@DocumentId
-        EXCEPT SELECT [LineNo],SalesmanId,ItemId,QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive FROM @Desired)
+        EXCEPT SELECT [LineNo],SalesmanId,ItemId,QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive,TaxPercent,TaxAmt,TaxType,OtherTaxAmt FROM @Desired)
     BEGIN
         EXEC dbo.POS_SalesmanValidateStock @CompanyId;
         RETURN;
     END;
+    DECLARE @ActivityAction nvarchar(30)=CASE WHEN @Hold=1 THEN N'Held'
+      WHEN EXISTS(SELECT 1 FROM dbo.SalesmanDocumentLine WHERE CompanyId=@CompanyId AND BranchId=@BranchId
+        AND FinYearId=@FinYearId AND SourceType=@SourceType AND DocumentId=@DocumentId AND ReservedDelta>0) THEN N'Completed'
+      WHEN EXISTS(SELECT 1 FROM dbo.SalesmanDocumentLine WHERE CompanyId=@CompanyId AND BranchId=@BranchId
+        AND FinYearId=@FinYearId AND SourceType=@SourceType AND DocumentId=@DocumentId) THEN N'Updated' ELSE N'Saved' END;
     DECLARE @FirstMovement bigint=ISNULL((SELECT MAX(MovementId) FROM dbo.SalesmanStockMovement),0);
     -- Reverse only prior active effects. Keep an immutable audit trail.
     INSERT dbo.SalesmanStockMovement(CompanyId,BranchId,FinYearId,SalesmanId,ItemId,SourceType,DocumentId,[LineNo],
-      QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive,Reason,UserId,ReversesMovementId)
+      QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive,Reason,UserId,ReversesMovementId,TaxPercent,TaxAmt,TaxType,OtherTaxAmt,CounterId,ActivityAction)
     SELECT CompanyId,BranchId,FinYearId,SalesmanId,ItemId,SourceType,DocumentId,[LineNo],
-      -QtyDelta,-ReservedDelta,UnitCost,-SalesValue,-CostValue,-Commission,-Incentive,N'Document reversal',@UserId,MovementId
+      -QtyDelta,-ReservedDelta,UnitCost,-SalesValue,-CostValue,-Commission,-Incentive,CASE WHEN @Delete=1 THEN N'Document deleted' ELSE N'Document reversal' END,@UserId,MovementId,TaxPercent,-TaxAmt,TaxType,-OtherTaxAmt,
+      NULLIF(@CounterId,0),CASE WHEN @Delete=1 THEN N'Deleted' ELSE N'Update reversal' END
     FROM dbo.SalesmanDocumentLine WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND FinYearId=@FinYearId AND SourceType=@SourceType AND DocumentId=@DocumentId;
     DELETE dbo.SalesmanDocumentLine WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND FinYearId=@FinYearId AND SourceType=@SourceType AND DocumentId=@DocumentId;
     INSERT dbo.SalesmanStockMovement(CompanyId,BranchId,FinYearId,SalesmanId,ItemId,SourceType,DocumentId,[LineNo],
-      QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive,Reason,UserId)
+      QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive,Reason,UserId,TaxPercent,TaxAmt,TaxType,OtherTaxAmt,CounterId,ActivityAction)
     SELECT @CompanyId,@BranchId,@FinYearId,SalesmanId,ItemId,@SourceType,@DocumentId,[LineNo],
-      QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive,Reason,@UserId FROM @Desired;
+      QtyDelta,ReservedDelta,UnitCost,SalesValue,CostValue,Commission,Incentive,Reason,@UserId,TaxPercent,TaxAmt,TaxType,OtherTaxAmt,NULLIF(@CounterId,0),@ActivityAction FROM @Desired;
     INSERT dbo.SalesmanDocumentLine(CompanyId,BranchId,FinYearId,SourceType,DocumentId,[LineNo],SalesmanId,ItemId,QtyDelta,ReservedDelta,
-      UnitCost,SalesValue,CostValue,Commission,Incentive,MovementId)
+      UnitCost,SalesValue,CostValue,Commission,Incentive,MovementId,TaxPercent,TaxAmt,TaxType,OtherTaxAmt)
     SELECT CompanyId,BranchId,FinYearId,SourceType,DocumentId,[LineNo],SalesmanId,ItemId,QtyDelta,ReservedDelta,
-      UnitCost,SalesValue,CostValue,Commission,Incentive,MovementId
+      UnitCost,SalesValue,CostValue,Commission,Incentive,MovementId,TaxPercent,TaxAmt,TaxType,OtherTaxAmt
     FROM dbo.SalesmanStockMovement WHERE MovementId>@FirstMovement AND CompanyId=@CompanyId AND BranchId=@BranchId
       AND FinYearId=@FinYearId AND SourceType=@SourceType AND DocumentId=@DocumentId AND ReversesMovementId IS NULL;
     UPDATE m SET BalanceAfter=ISNULL(b.StockQty,0) FROM dbo.SalesmanStockMovement m
@@ -703,6 +733,46 @@ BEGIN
     WHERE m.MovementId>@FirstMovement AND m.CompanyId=@CompanyId AND m.BranchId=@BranchId;
     EXEC dbo.POS_SalesmanValidateStock @CompanyId;
 END;
+GO
+-- Recover older audit details only from unambiguous document events recorded for the same user.
+IF OBJECT_ID(N'dbo.POS_ActivityChange',N'U') IS NOT NULL
+    EXEC(N'
+    UPDATE m SET CounterId=CASE WHEN a.CounterCount=1 THEN a.CounterId END,
+        ActivityAction=CASE WHEN a.ActionCount=1 THEN
+            CASE WHEN m.ReversesMovementId IS NOT NULL AND a.AuditAction=''DELETE'' THEN N''Deleted''
+                 WHEN m.ReversesMovementId IS NOT NULL AND a.AuditAction=''UPDATE'' THEN N''Update reversal''
+                 WHEN m.ReversesMovementId IS NULL AND m.ReservedDelta>0 THEN N''Held''
+                 WHEN m.ReversesMovementId IS NULL AND a.AuditAction=''UPDATE'' THEN N''Updated''
+                 WHEN m.ReversesMovementId IS NULL AND a.AuditAction=''SAVE'' THEN N''Saved'' END END
+    FROM dbo.SalesmanStockMovement m
+    CROSS APPLY(SELECT COUNT(DISTINCT NULLIF(a.CounterId,0)) CounterCount,MAX(NULLIF(a.CounterId,0)) CounterId,
+        COUNT(DISTINCT a.ActionType) ActionCount,MAX(a.ActionType) AuditAction
+        FROM dbo.POS_ActivityChange a WHERE a.CompanyId=m.CompanyId AND a.BranchId=m.BranchId AND a.FinYearId=m.FinYearId
+          AND a.UserId=m.UserId AND a.DocumentNo=CONVERT(nvarchar(100),m.DocumentId)
+          AND a.ActivityDate BETWEEN DATEADD(second,-10,m.CreatedOn) AND DATEADD(second,10,m.CreatedOn)
+          AND ((m.SourceType=''SALE'' AND a.SourceTable IN (''SMaster'',''SMasterHold''))
+            OR (m.SourceType=''RETURN'' AND a.SourceTable=''SReturnMaster'')
+            OR (m.SourceType=''ADJUSTMENT'' AND a.SourceTable=''StockAdjustmentMaster''))) a
+    WHERE m.CounterId IS NULL AND m.ActivityAction IS NULL AND a.ActionCount>0;');
+GO
+-- Backfill tax snapshots from the matching active saved invoice or return line.
+UPDATE l SET TaxPercent=ISNULL(d.TaxPer,0),TaxAmt=CASE WHEN l.ReservedDelta>0 THEN 0 ELSE ISNULL(d.TaxAmt,0) END,
+    TaxType=d.TaxType,OtherTaxAmt=CASE WHEN l.ReservedDelta>0 THEN 0 ELSE ISNULL(d.CessAmt,0)+ISNULL(d.KFCessAmt,0) END
+FROM dbo.SalesmanDocumentLine l JOIN dbo.SDetails d ON d.CompanyId=l.CompanyId AND d.BranchId=l.BranchId AND d.FinYearId=l.FinYearId
+    AND d.BillNo=l.DocumentId AND d.SlNo=l.[LineNo] AND d.ItemId=l.ItemId
+WHERE l.SourceType='SALE' AND l.TaxAmt IS NULL AND ISNULL(d.CancelFlag,0)=0;
+UPDATE l SET TaxPercent=ISNULL(d.TaxPer,0),TaxAmt=0,TaxType=d.TaxType,OtherTaxAmt=0
+FROM dbo.SalesmanDocumentLine l JOIN dbo.SDetailsHold d ON d.CompanyId=l.CompanyId AND d.BranchId=l.BranchId AND d.FinYearId=l.FinYearId
+    AND d.BillNo=l.DocumentId AND d.SlNo=l.[LineNo] AND d.ItemId=l.ItemId
+WHERE l.SourceType='SALE' AND l.TaxAmt IS NULL AND l.ReservedDelta>0;
+UPDATE l SET TaxPercent=ISNULL(d.TaxPer,0),TaxAmt=-ABS(ISNULL(d.TaxAmt,0)),TaxType=d.TaxType,
+    OtherTaxAmt=-ABS(ISNULL(d.CessAmt,0)+ISNULL(d.KFCessAmt,0))
+FROM dbo.SalesmanDocumentLine l JOIN dbo.SReturnDetails d ON d.CompanyId=l.CompanyId AND d.BranchId=l.BranchId AND d.FinYearId=l.FinYearId
+    AND d.SReturnNo=l.DocumentId AND d.SlNo=l.[LineNo] AND d.ItemId=l.ItemId
+WHERE l.SourceType='RETURN' AND l.TaxAmt IS NULL;
+UPDATE m SET TaxPercent=l.TaxPercent,TaxAmt=l.TaxAmt,TaxType=l.TaxType,OtherTaxAmt=l.OtherTaxAmt
+FROM dbo.SalesmanStockMovement m JOIN dbo.SalesmanDocumentLine l ON l.MovementId=m.MovementId
+WHERE m.TaxAmt IS NULL AND l.TaxAmt IS NOT NULL;
 GO
 -- Convert incentives recorded under the former gross-profit calculation exactly once.
 -- Recover the historical rate where the original margin allows it; otherwise use the saved rules.

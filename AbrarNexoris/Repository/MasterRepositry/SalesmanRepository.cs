@@ -32,7 +32,7 @@ namespace Repository.MasterRepositry
         {
             if (IsInstalled())
             {
-                using (var command = new SqlCommand("SELECT CASE WHEN COL_LENGTH(N'dbo.SalesmanMaster',N'CancelFlag') IS NOT NULL AND EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1 AND major_id=OBJECT_ID(N'dbo.SalesmanStockMovement') AND minor_id=0 AND name=N'IncentiveSalesValueBasis') AND OBJECT_ID(N'dbo.POS_SalesmanAssignmentItems',N'P') IS NOT NULL AND OBJECT_ID(N'dbo.POS_SalesmanSetAssignedQty',N'P') IS NOT NULL AND OBJECT_ID(N'dbo.POS_SalesmanGroupItemReport',N'P') IS NOT NULL AND EXISTS(SELECT 1 FROM sys.parameters WHERE object_id=OBJECT_ID(N'dbo.POS_SalesmanStockReport') AND name=N'@IncludeHeldDetails') THEN 1 ELSE 0 END", Connection))
+                using (var command = new SqlCommand("SELECT CASE WHEN COL_LENGTH(N'dbo.SalesmanMaster',N'CancelFlag') IS NOT NULL AND EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1 AND major_id=OBJECT_ID(N'dbo.SalesmanStockMovement') AND minor_id=0 AND name=N'IncentiveSalesValueBasis') AND OBJECT_ID(N'dbo.POS_SalesmanAssignmentItems',N'P') IS NOT NULL AND OBJECT_ID(N'dbo.POS_SalesmanSetAssignedQty',N'P') IS NOT NULL AND OBJECT_ID(N'dbo.POS_SalesmanGroupItemReport',N'P') IS NOT NULL AND EXISTS(SELECT 1 FROM sys.parameters WHERE object_id=OBJECT_ID(N'dbo.POS_SalesmanStockReport') AND name=N'@IncludeHeldDetails') AND COL_LENGTH(N'dbo.SalesmanStockMovement',N'TaxAmt') IS NOT NULL AND COL_LENGTH(N'dbo.SalesmanStockMovement',N'CounterId') IS NOT NULL AND EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1 AND major_id=OBJECT_ID(N'dbo.POS_SalesmanGroupItemReport') AND minor_id=0 AND name=N'PeriodActivityOnly') THEN 1 ELSE 0 END", Connection))
                     if (Convert.ToInt32(command.ExecuteScalar()) == 1) return;
             }
             if (!SessionContext.IsAdmin)
@@ -207,6 +207,7 @@ WHERE CompanyId=@CompanyId AND ISNULL(IsDelete,0)=0 ORDER BY UserName;", Connect
                             command.Transaction = transaction;
                             command.Parameters.AddWithValue("@FinYearId", SessionContext.FinYearId);
                             command.Parameters.AddWithValue("@UserId", SessionContext.UserId);
+                            command.Parameters.AddWithValue("@CounterId", SessionContext.CounterId);
                             command.Parameters.AddWithValue("@SalesmanId", salesmanId);
                             command.Parameters.AddWithValue("@ItemId", itemId);
                             command.Parameters.AddWithValue("@Quantity", quantity);
@@ -226,7 +227,8 @@ WHERE CompanyId=@CompanyId AND ISNULL(IsDelete,0)=0 ORDER BY UserName;", Connect
             }
         }
 
-        public void Transfer(int from, int to, long itemId, decimal qty, string remarks, Guid requestId, bool removeAll = false)
+        
+public void Transfer(int from, int to, long itemId, decimal qty, string remarks, Guid requestId, bool removeAll = false)
         {
             Transfer(from, to, itemId, qty, remarks, requestId, removeAll, null);
         }
@@ -237,6 +239,7 @@ WHERE CompanyId=@CompanyId AND ISNULL(IsDelete,0)=0 ORDER BY UserName;", Connect
             {
                 command.Parameters.AddWithValue("@FinYearId", SessionContext.FinYearId);
                 command.Parameters.AddWithValue("@UserId", SessionContext.UserId);
+                command.Parameters.AddWithValue("@CounterId", SessionContext.CounterId);
                 command.Transaction = transaction;
                 command.Parameters.AddWithValue("@FromSalesmanId", from);
                 command.Parameters.AddWithValue("@ToSalesmanId", to);
@@ -249,7 +252,8 @@ WHERE CompanyId=@CompanyId AND ISNULL(IsDelete,0)=0 ORDER BY UserName;", Connect
             }
         }
 
-        public void Settle(int salesmanId, long itemId, decimal physicalQty, string remarks)
+        
+public void Settle(int salesmanId, long itemId, decimal physicalQty, string remarks)
         {
             using (var command = Command("dbo.POS_SalesmanSettlement"))
             {
@@ -440,6 +444,7 @@ WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND FinYearId=@FinYearId AND S
                 command.Parameters.AddWithValue("@BranchId", SessionContext.BranchId);
                 command.Parameters.AddWithValue("@FinYearId", SessionContext.FinYearId);
                 command.Parameters.AddWithValue("@UserId", SessionContext.UserId);
+                command.Parameters.AddWithValue("@CounterId", SessionContext.CounterId);
                 command.Parameters.AddWithValue("@SourceType", kind);
                 command.Parameters.AddWithValue("@DocumentId", documentId);
                 command.Parameters.Add("@Sources", SqlDbType.Xml).Value = sources.ToString(SaveOptions.DisableFormatting);
