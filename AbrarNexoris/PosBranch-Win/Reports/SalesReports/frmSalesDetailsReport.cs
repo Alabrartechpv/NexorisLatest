@@ -251,6 +251,7 @@ namespace PosBranch_Win.Reports.SalesReports
                 chkActiveGroupCategory.Appearance.FontData.SizeInPoints = 9;
                 chkActiveGroupCategory.Appearance.FontData.Bold = DefaultableBoolean.True;
             }
+            EnsureIncludeBlackCheckbox();
 
             StyleTextEditor(txt_Group);
             StyleTextEditor(txt_Category);
@@ -551,6 +552,7 @@ namespace PosBranch_Win.Reports.SalesReports
             cmbCustomer.Value = "";
 
             if (chkActiveGroupCategory != null) chkActiveGroupCategory.Checked = false;
+            if (chkIncludeBlackSales != null) chkIncludeBlackSales.Checked = false;
             if (txt_Group != null) txt_Group.Text = string.Empty;
             if (txt_Category != null) txt_Category.Text = string.Empty;
             _selectedGroup = string.Empty;
@@ -686,8 +688,11 @@ namespace PosBranch_Win.Reports.SalesReports
                 string paymentFilter = cmbPaymentMode.Value?.ToString() ?? "ALL";
                 string salesTypeFilter = cmbSalesType.Value?.ToString() ?? "ALL";
 
-                // Fetch bills from repository
-                var bills = _reportRepository.GetSalesBills(fromDate, toDate, 0) ?? new List<SalesReportMaster>();
+                // Fetch master bills + all details in ONE fast stored procedure call
+                bool includeBlack = SessionContext.IsAdmin && chkIncludeBlackSales != null && chkIncludeBlackSales.Checked;
+                var fastResult = _reportRepository.GetSalesBillsWithDetails(fromDate, toDate, 0, includeBlack);
+                var bills = fastResult.Bills ?? new List<SalesReportMaster>();
+                var detailsByBill = fastResult.DetailsByBill ?? new Dictionary<int, List<SalesReportDetail>>();
 
                 // Filter bills
                 var filteredBills = bills.AsEnumerable();
@@ -766,38 +771,31 @@ namespace PosBranch_Win.Reports.SalesReports
                     row["Profit"] = Convert.ToDecimal(b.Profit);
                     masterTable.Rows.Add(row);
 
-                    // Fetch detail items for this bill
-                    try
+                    // Attach pre-loaded detail items for this bill (0 extra DB calls!)
+                    List<SalesReportDetail> billDetails;
+                    if (detailsByBill.TryGetValue(b.BillNo, out billDetails) && billDetails.Count > 0)
                     {
-                        var details = _reportRepository.GetSalesReportDetails(b.BillNo, fromDate, toDate);
-                        if (details?.Details != null && details.Details.Count > 0)
+                        int detailSerial = 1;
+                        foreach (var d in billDetails)
                         {
-                            int detailSerial = 1;
-                            foreach (var d in details.Details)
-                            {
-                                DataRow dRow = detailTable.NewRow();
-                                dRow["BillNo"] = b.BillNo;
-                                dRow["SlNo"] = detailSerial++;
-                                dRow["ItemName"] = d.ItemName ?? "";
-                                dRow["Barcode"] = d.Barcode ?? "";
-                                PopulateDetailRowGroupAndCategory(dRow, d);
-                                dRow["Unit"] = d.Unit ?? "";
-                                dRow["Packing"] = d.Packing ?? "";
-                                dRow["Qty"] = Convert.ToDecimal(d.Qty);
-                                dRow["UnitPrice"] = Convert.ToDecimal(d.UnitPrice);
-                                dRow["Amount"] = Convert.ToDecimal(d.Amount);
-                                dRow["MarginPer"] = Convert.ToDecimal(d.MarginPer);
-                                dRow["Profit"] = Convert.ToDecimal(d.Profit);
-                                dRow["TaxPer"] = Convert.ToDecimal(d.TaxPer);
-                                dRow["TaxAmt"] = Convert.ToDecimal(d.TaxAmt);
-                                dRow["TotalAmount"] = Convert.ToDecimal(d.TotalAmount);
-                                detailTable.Rows.Add(dRow);
-                            }
+                            DataRow dRow = detailTable.NewRow();
+                            dRow["BillNo"] = b.BillNo;
+                            dRow["SlNo"] = detailSerial++;
+                            dRow["ItemName"] = d.ItemName ?? "";
+                            dRow["Barcode"] = d.Barcode ?? "";
+                            PopulateDetailRowGroupAndCategory(dRow, d);
+                            dRow["Unit"] = d.Unit ?? "";
+                            dRow["Packing"] = d.Packing ?? "";
+                            dRow["Qty"] = Convert.ToDecimal(d.Qty);
+                            dRow["UnitPrice"] = Convert.ToDecimal(d.UnitPrice);
+                            dRow["Amount"] = Convert.ToDecimal(d.Amount);
+                            dRow["MarginPer"] = Convert.ToDecimal(d.MarginPer);
+                            dRow["Profit"] = Convert.ToDecimal(d.Profit);
+                            dRow["TaxPer"] = Convert.ToDecimal(d.TaxPer);
+                            dRow["TaxAmt"] = Convert.ToDecimal(d.TaxAmt);
+                            dRow["TotalAmount"] = Convert.ToDecimal(d.TotalAmount);
+                            detailTable.Rows.Add(dRow);
                         }
-                    }
-                    catch (Exception exDetail)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"Error retrieving details for Bill {b.BillNo}: {exDetail.Message}");
                     }
                 }
 
@@ -854,7 +852,8 @@ namespace PosBranch_Win.Reports.SalesReports
                         {
                             DateTime fromDate = dtFromDate.DateTime.Date;
                             DateTime toDate = dtToDate.DateTime.Date.AddDays(1).AddMilliseconds(-3);
-                            var details = _reportRepository.GetSalesReportDetails(billNo, fromDate, toDate);
+                            bool includeBlack = SessionContext.IsAdmin && chkIncludeBlackSales != null && chkIncludeBlackSales.Checked;
+                            var details = _reportRepository.GetSalesReportDetails(billNo, fromDate, toDate, includeBlack);
                             if (details?.Details != null && details.Details.Count > 0)
                             {
                                 int detailSerial = 1;
@@ -1363,6 +1362,13 @@ namespace PosBranch_Win.Reports.SalesReports
             lblSalesType.Location = compact ? new Point(20, 78) : new Point(585, 15);
             cmbSalesType.Location = compact ? new Point(90, 76) : new Point(660, 13);
             chkActiveGroupCategory.Location = compact ? new Point(250, 78) : new Point(585, 46);
+            if (chkIncludeBlackSales != null)
+            {
+                chkIncludeBlackSales.Location = compact
+                    ? new Point(460, 78)
+                    : new Point(chkActiveGroupCategory.Right + 14, 46);
+                chkIncludeBlackSales.Visible = SessionContext.IsAdmin;
+            }
 
             lblGroup.Top = 78 + offset;
             txt_Group.Top = btn_Group.Top = 76 + offset;
@@ -1419,6 +1425,30 @@ namespace PosBranch_Win.Reports.SalesReports
             {
                 detailBand.Columns["Category"].Hidden = !show;
             }
+        }
+
+        private Infragistics.Win.UltraWinEditors.UltraCheckEditor chkIncludeBlackSales;
+
+        private void EnsureIncludeBlackCheckbox()
+        {
+            if (chkIncludeBlackSales != null || ultraPanelSelection == null || chkActiveGroupCategory == null)
+                return;
+
+            chkIncludeBlackSales = new Infragistics.Win.UltraWinEditors.UltraCheckEditor
+            {
+                Name = "chkIncludeBlackSales",
+                Text = "Include Black Sales",
+                AutoSize = true,
+                Checked = false,
+                Visible = SessionContext.IsAdmin,
+                Location = new Point(chkActiveGroupCategory.Right + 14, chkActiveGroupCategory.Top)
+            };
+            chkIncludeBlackSales.Appearance.ForeColor = Color.FromArgb(180, 28, 28);
+            chkIncludeBlackSales.Appearance.FontData.Name = "Tahoma";
+            chkIncludeBlackSales.Appearance.FontData.SizeInPoints = 9;
+            chkIncludeBlackSales.Appearance.FontData.Bold = DefaultableBoolean.True;
+            chkIncludeBlackSales.CheckedChanged += (s, e) => LoadData();
+            ultraPanelSelection.ClientArea.Controls.Add(chkIncludeBlackSales);
         }
 
         private void ChkActiveGroupCategory_CheckedChanged(object sender, EventArgs e)
