@@ -12,10 +12,23 @@ namespace Repository.ReportRepository
 {
     public class SalesReportRepository : BaseRepostitory
     {
+        private static double SafeDouble(object value)
+        {
+            if (value == null || value == DBNull.Value) return 0;
+            return Convert.ToDouble(value);
+        }
+
+        private static int SafeInt(object value)
+        {
+            if (value == null || value == DBNull.Value) return 0;
+            return Convert.ToInt32(value);
+        }
+
         public List<Sales_Daily> getSales(Requestfrm request)
         {
             List<Sales_Daily> list = new List<Sales_Daily>();
-            DataConnection.Open();
+            if (DataConnection.State != ConnectionState.Open)
+                DataConnection.Open();
             try
             {
                 using (SqlCommand cmd = new SqlCommand(STOREDPROCEDURE._POS_SALES_REPORT, (SqlConnection)DataConnection))
@@ -37,13 +50,14 @@ namespace Repository.ReportRepository
                     }
                 }
             }
-            catch (Exception ex)
+            catch
             {
-                throw ex;
+                throw;
             }
             finally
             {
-
+                if (DataConnection.State == ConnectionState.Open)
+                    DataConnection.Close();
             }
             return list;
         }
@@ -58,7 +72,8 @@ namespace Repository.ReportRepository
         public SalesReportData GetSalesReportDetails(int billNo, DateTime fromDate, DateTime toDate, bool includeBlack = false)
         {
             SalesReportData reportData = new SalesReportData();
-            DataConnection.Open();
+            if (DataConnection.State != ConnectionState.Open)
+                DataConnection.Open();
 
             try
             {
@@ -88,10 +103,10 @@ namespace Repository.ReportRepository
                                 PaymodeName = masterRow["paymodename"]?.ToString(),
                                 // TaxPer removed from master table in stored procedure
                                 TaxPer = 0, // Not available in master
-                                TaxAmt = Convert.ToDouble(masterRow["TaxAmt"]),
-                                SubTotal = Convert.ToDouble(masterRow["SubTotal"]),
-                                NetAmount = Convert.ToDouble(masterRow["NetAmount"]),
-                                Profit = Convert.ToDouble(masterRow["Profit"])
+                                TaxAmt = SafeDouble(masterRow["TaxAmt"]),
+                                SubTotal = SafeDouble(masterRow["SubTotal"]),
+                                NetAmount = SafeDouble(masterRow["NetAmount"]),
+                                Profit = SafeDouble(masterRow["Profit"])
                             };
                         }
 
@@ -105,22 +120,22 @@ namespace Repository.ReportRepository
                                 var detail = new SalesReportDetail
                                 {
                                     BillNo = billNo, // Use the parameter value
-                                    SlNo = Convert.ToInt32(detailRow["slno"]),
+                                    SlNo = SafeInt(detailRow["slno"]),
                                     ItemName = detailRow["ItemName"]?.ToString(),
                                     Barcode = detailRow["barcode"]?.ToString(),
                                     Unit = detailRow["Unit"]?.ToString(),
                                     Packing = detailRow["Packing"]?.ToString(),
-                                    Qty = Convert.ToDouble(detailRow["qty"]),
-                                    UnitPrice = Convert.ToDouble(detailRow["UnitPrice"]),
-                                    Amount = Convert.ToDouble(detailRow["amount"]),
+                                    Qty = SafeDouble(detailRow["qty"]),
+                                    UnitPrice = SafeDouble(detailRow["UnitPrice"]),
+                                    Amount = SafeDouble(detailRow["amount"]),
                                     // Database stores percentage values as basis points (multiplied by 100)
                                     // e.g., 3000 = 30%, 1200 = 12%, 3750 = 37.5%
                                     // So we need to divide by 100 to get actual percentage
-                                    MarginPer = Convert.ToDouble(detailRow["MarginPer"]) / 100,
-                                    Profit = Convert.ToDouble(detailRow["MarginAmt"]),  // Renamed from MarginAmt to Profit
-                                    TaxPer = Convert.ToDouble(detailRow["TaxPer"]) / 100,
-                                    TaxAmt = Convert.ToDouble(detailRow["TaxAmt"]),
-                                    TotalAmount = Convert.ToDouble(detailRow["TotalAmount"]),
+                                    MarginPer = SafeDouble(detailRow["MarginPer"]) / 100,
+                                    Profit = SafeDouble(detailRow["MarginAmt"]),  // Renamed from MarginAmt to Profit
+                                    TaxPer = SafeDouble(detailRow["TaxPer"]) / 100,
+                                    TaxAmt = SafeDouble(detailRow["TaxAmt"]),
+                                    TotalAmount = SafeDouble(detailRow["TotalAmount"]),
                                     GroupName = detailRow.Table.Columns.Contains("GroupName") ? detailRow["GroupName"]?.ToString() : (detailRow.Table.Columns.Contains("Group") ? detailRow["Group"]?.ToString() : string.Empty),
                                     CategoryName = detailRow.Table.Columns.Contains("CategoryName") ? detailRow["CategoryName"]?.ToString() : (detailRow.Table.Columns.Contains("Category") ? detailRow["Category"]?.ToString() : string.Empty)
                                 };
@@ -158,7 +173,8 @@ namespace Repository.ReportRepository
         public List<SalesReportMaster> GetSalesBills(DateTime fromDate, DateTime toDate, int branchId = 0, bool includeBlack = false)
         {
             List<SalesReportMaster> bills = new List<SalesReportMaster>();
-            DataConnection.Open();
+            if (DataConnection.State != ConnectionState.Open)
+                DataConnection.Open();
 
             try
             {
@@ -192,10 +208,10 @@ namespace Repository.ReportRepository
                                     CustomerName = row["customername"]?.ToString() ?? "",
                                     PaymodeName = row["paymodename"]?.ToString() ?? "",
                             CashMode = row.Table.Columns.Contains("CashMode") ? (row["CashMode"]?.ToString() ?? "") : "",
-                                    TaxAmt = Convert.ToDouble(row["TaxAmt"]),
-                                    SubTotal = Convert.ToDouble(row["SubTotal"]),
-                                    NetAmount = Convert.ToDouble(row["NetAmount"]),
-                                    Profit = Convert.ToDouble(row["Profit"])
+                                    TaxAmt = SafeDouble(row["TaxAmt"]),
+                                    SubTotal = SafeDouble(row["SubTotal"]),
+                                    NetAmount = SafeDouble(row["NetAmount"]),
+                                    Profit = SafeDouble(row["Profit"])
                                 });
                             }
                         }
@@ -256,10 +272,10 @@ namespace Repository.ReportRepository
                                     CustomerName = row["customername"]?.ToString() ?? "",
                                     PaymodeName = row["paymodename"]?.ToString() ?? "",
                                     CashMode = row.Table.Columns.Contains("CashMode") ? (row["CashMode"]?.ToString() ?? "") : "",
-                                    TaxAmt = Convert.ToDouble(row["TaxAmt"]),
-                                    SubTotal = Convert.ToDouble(row["SubTotal"]),
-                                    NetAmount = Convert.ToDouble(row["NetAmount"]),
-                                    Profit = Convert.ToDouble(row["Profit"])
+                                    TaxAmt = SafeDouble(row["TaxAmt"]),
+                                    SubTotal = SafeDouble(row["SubTotal"]),
+                                    NetAmount = SafeDouble(row["NetAmount"]),
+                                    Profit = SafeDouble(row["Profit"])
                                 });
                             }
                         }
@@ -279,19 +295,19 @@ namespace Repository.ReportRepository
                                 list.Add(new SalesReportDetail
                                 {
                                     BillNo = bNo,
-                                    SlNo = Convert.ToInt32(detailRow["slno"]),
+                                    SlNo = SafeInt(detailRow["slno"]),
                                     ItemName = detailRow["ItemName"]?.ToString() ?? "",
                                     Barcode = detailRow["barcode"]?.ToString() ?? "",
                                     Unit = detailRow["Unit"]?.ToString() ?? "",
                                     Packing = detailRow["Packing"]?.ToString() ?? "",
-                                    Qty = Convert.ToDouble(detailRow["qty"]),
-                                    UnitPrice = Convert.ToDouble(detailRow["UnitPrice"]),
-                                    Amount = Convert.ToDouble(detailRow["amount"]),
-                                    MarginPer = Convert.ToDouble(detailRow["MarginPer"]) / 100,
-                                    Profit = Convert.ToDouble(detailRow["MarginAmt"]),
-                                    TaxPer = Convert.ToDouble(detailRow["TaxPer"]) / 100,
-                                    TaxAmt = Convert.ToDouble(detailRow["TaxAmt"]),
-                                    TotalAmount = Convert.ToDouble(detailRow["TotalAmount"]),
+                                    Qty = SafeDouble(detailRow["qty"]),
+                                    UnitPrice = SafeDouble(detailRow["UnitPrice"]),
+                                    Amount = SafeDouble(detailRow["amount"]),
+                                    MarginPer = SafeDouble(detailRow["MarginPer"]) / 100,
+                                    Profit = SafeDouble(detailRow["MarginAmt"]),
+                                    TaxPer = SafeDouble(detailRow["TaxPer"]) / 100,
+                                    TaxAmt = SafeDouble(detailRow["TaxAmt"]),
+                                    TotalAmount = SafeDouble(detailRow["TotalAmount"]),
                                     GroupName = detailRow.Table.Columns.Contains("GroupName") ? detailRow["GroupName"]?.ToString() ?? "" : "",
                                     CategoryName = detailRow.Table.Columns.Contains("CategoryName") ? detailRow["CategoryName"]?.ToString() ?? "" : ""
                                 });

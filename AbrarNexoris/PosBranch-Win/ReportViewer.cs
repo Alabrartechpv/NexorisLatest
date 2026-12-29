@@ -783,6 +783,9 @@ END";
         private DataTable FilterNormalRowsForPrint(DataTable source, BillBlackSplitInfo splitInfo)
         {
             DataTable filtered = source.Clone();
+            string slNoCol = filtered.Columns.Contains("SlNo") ? "SlNo"
+                : (filtered.Columns.Contains("SlNO") ? "SlNO" : null);
+            int normalSerial = 1;
 
             foreach (DataRow row in source.Rows)
             {
@@ -790,6 +793,12 @@ END";
                 {
                     DataRow newRow = filtered.NewRow();
                     newRow.ItemArray = row.ItemArray;
+
+                    // Re-number serial numbers sequentially (1, 2, 3...) so there are no gaps from removed black items
+                    if (slNoCol != null)
+                    {
+                        newRow[slNoCol] = Convert.ChangeType(normalSerial++, filtered.Columns[slNoCol].DataType);
+                    }
 
                     // Update header/master total columns if present so Print 1 reflects only normal items
                     if (filtered.Columns.Contains("SubTotal")) newRow["SubTotal"] = splitInfo.NormalSubTotal;

@@ -754,15 +754,17 @@ BEGIN
                  THEN SUM(ISNULL(sd.TotalAmount, 0))
                  ELSE sm.ReceivedAmount END AS ReceivedAmount,
             sm.[Status]
-        FROM SMaster sm
-        INNER JOIN SDetails sd
+        FROM SMaster sm WITH (NOLOCK)
+        INNER JOIN SDetails sd WITH (NOLOCK)
             ON sm.BillNo = sd.BillNo
            AND sm.BranchId = sd.BranchId
            AND sm.CompanyId = sd.CompanyId
            AND sm.FinYearId = sd.FinYearId
-        LEFT JOIN ItemMaster im ON sd.ItemId = im.ItemId
+        LEFT JOIN ItemMaster im WITH (NOLOCK) ON sd.ItemId = im.ItemId
         WHERE sm.BillDate BETWEEN @FromDate AND @ToDate
           AND (@BranchId IS NULL OR @BranchId = 0 OR sm.BranchId = @BranchId)
+          AND ISNULL(sm.CancelFlag, 0) = 0
+          AND ISNULL(sm.Status, '') NOT IN ('Hold', 'HOLD')
           AND ISNULL(sd.IsBlackItem, ISNULL(im.IsBlackItem, 0)) = 0
         GROUP BY sm.BillNo, sm.BillDate, sm.CustomerName, sm.PaymodeName, sm.ReceivedAmount, sm.[Status]
         HAVING COUNT(sd.ItemId) > 0
@@ -770,29 +772,48 @@ BEGIN
     
     ELSE IF(@_Operation = 'PAYMENT_SUMMARY')
     BEGIN
+        ;WITH BillNormalTotals AS (
+            SELECT
+                sd.BillNo,
+                sd.CompanyId,
+                sd.BranchId,
+                sd.FinYearId,
+                SUM(CASE WHEN ISNULL(sd.IsBlackItem, ISNULL(im.IsBlackItem, 0)) = 0 THEN ISNULL(sd.TotalAmount, 0) ELSE 0 END) AS NormalTotal,
+                SUM(ISNULL(sd.TotalAmount, 0)) AS AllTotal
+            FROM SDetails sd WITH (NOLOCK)
+            LEFT JOIN ItemMaster im WITH (NOLOCK) ON sd.ItemId = im.ItemId
+            GROUP BY sd.BillNo, sd.CompanyId, sd.BranchId, sd.FinYearId
+        )
         SELECT 
             pm.PayModeName,
-            SUM(sp.Amount) AS TotalAmount,
+            SUM(
+                CASE
+                    WHEN bn.NormalTotal <= 0 THEN 0
+                    WHEN bn.AllTotal > 0 AND bn.NormalTotal < bn.AllTotal
+                        THEN ROUND(sp.Amount * (bn.NormalTotal / bn.AllTotal), 2)
+                    ELSE sp.Amount
+                END
+            ) AS TotalAmount,
             COUNT(sp.SPaymentId) AS TransactionCount
-        FROM SPaymentDetails sp
-        INNER JOIN PayMode pm ON sp.PaymodeId = pm.PayModeID
-        INNER JOIN SMaster sm ON sp.BillNo = sm.BillNo 
-            AND sp.CompanyId = sm.CompanyId 
-            AND sp.BranchId = sm.BranchId
+        FROM SPaymentDetails sp WITH (NOLOCK)
+        INNER JOIN PayMode pm WITH (NOLOCK) ON sp.PaymodeId = pm.PayModeID
+        INNER JOIN SMaster sm WITH (NOLOCK)
+            ON sp.BillNo = sm.BillNo 
+           AND sp.CompanyId = sm.CompanyId 
+           AND sp.BranchId = sm.BranchId
+           AND sp.FinYearId = sm.FinYearId
+        INNER JOIN BillNormalTotals bn
+            ON bn.BillNo = sm.BillNo
+           AND bn.CompanyId = sm.CompanyId
+           AND bn.BranchId = sm.BranchId
+           AND bn.FinYearId = sm.FinYearId
         WHERE sp.CompanyId = @CompanyId
           AND sp.FinYearId = @FinYearId
           AND (@BranchId IS NULL OR @BranchId = 0 OR sp.BranchId = @BranchId)
           AND CAST(sm.BillDate AS DATE) BETWEEN CAST(@FromDate AS DATE) AND CAST(@ToDate AS DATE)
-          AND EXISTS (
-              SELECT 1
-              FROM SDetails sd
-              LEFT JOIN ItemMaster im ON sd.ItemId = im.ItemId
-              WHERE sd.BillNo = sm.BillNo
-                AND sd.BranchId = sm.BranchId
-                AND sd.CompanyId = sm.CompanyId
-                AND sd.FinYearId = sm.FinYearId
-                AND ISNULL(sd.IsBlackItem, ISNULL(im.IsBlackItem, 0)) = 0
-          )
+          AND ISNULL(sm.CancelFlag, 0) = 0
+          AND ISNULL(sm.Status, '') NOT IN ('Hold', 'HOLD')
+          AND bn.NormalTotal > 0
         GROUP BY pm.PayModeName
         ORDER BY TotalAmount DESC
     END
