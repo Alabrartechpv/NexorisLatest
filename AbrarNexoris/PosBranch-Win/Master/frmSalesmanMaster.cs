@@ -380,6 +380,9 @@ namespace PosBranch_Win.Master
                 {
                     string caption = System.Text.RegularExpressions.Regex.Replace(column.Key, "(?<=[a-z])(?=[A-Z])", " ");
                     if (column.Key == "TargetAchievement") caption = "Target Achievement %";
+                    if (column.Key == "ActivityAction") caption = "Action";
+                    if (column.Key == "UserName") caption = "User";
+                    if (column.Key == "CounterName") caption = "Counter";
                     if (column.Key == "TaxPercent") caption = "Tax %";
                     if (column.Key == "TaxAmt") caption = "Tax Amount";
                     if (column.Key == "TotalSales") caption = "Total Sales (Incl. Tax)";
@@ -1026,6 +1029,9 @@ namespace PosBranch_Win.Master
         {
             foreach (Control control in dashboard.Controls.Cast<Control>().ToArray()) control.Dispose();
             decimal Total(string column) => stock.AsEnumerable().Sum(row => row.IsNull(column) ? 0m : Convert.ToDecimal(row[column]));
+            var currentAssignments = stock.AsEnumerable().Where(row =>
+                Convert.ToDecimal(row["AssignedStock"]) != 0 || Convert.ToDecimal(row["HeldQty"]) != 0).ToArray();
+            decimal currentAssignedQty = currentAssignments.Sum(row => Convert.ToDecimal(row["AssignedQty"]));
             void Tile(string caption, decimal value, Action openDetail)
             {
                 var button = new UltraButton
@@ -1038,8 +1044,8 @@ namespace PosBranch_Win.Master
                 dashboard.Controls.Add(button);
             }
             Tile("Assigned Stock Value", Total("StockValue"), () => HighlightMetric("Assigned Items", items, "StockValue"));
-            Tile("Assigned Quantity", Total("AssignedQty"), () => HighlightMetric("Stock Activity", activity, "StockIn",
-                row => Convert.ToString(row.Cells["SourceType"].Value) == "TRANSFER" && Convert.ToDecimal(row.Cells["StockIn"].Value) > 0));
+            Tile("Assigned Quantity", currentAssignedQty, () => HighlightMetric("Assigned Items", items, "AssignedQty",
+                row => Convert.ToDecimal(row.Cells["AssignedStock"].Value) != 0 || Convert.ToDecimal(row.Cells["HeldQty"].Value) != 0));
             Tile("Available Quantity", Total("AvailableQty"), () => HighlightMetric("Assigned Items", items, "AvailableQty"));
             Tile("Held Quantity", dashboardDetails[HeldDetails].AsEnumerable().Sum(row => row.Field<decimal>("HeldQty")),
                 () => ShowDashboardDetail(HeldDetails, "HeldQty"));
@@ -1075,7 +1081,7 @@ namespace PosBranch_Win.Master
                 dashboard.Controls.Add(tile);
             }
             var movement = stock.Clone();
-            foreach (DataRow row in stock.Select("AssignedStock <> 0 OR SoldQty <> 0", "SoldQty DESC"))
+            foreach (DataRow row in currentAssignments.OrderByDescending(row => Convert.ToDecimal(row["SoldQty"])))
                 movement.ImportRow(row);
             BindGrid(moving, movement);
             UpdateItemStockTiles(moving.ActiveRow);

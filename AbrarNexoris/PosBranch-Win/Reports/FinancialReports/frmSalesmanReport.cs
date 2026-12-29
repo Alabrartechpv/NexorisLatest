@@ -28,6 +28,9 @@ namespace PosBranch_Win.Reports.FinancialReports
         private readonly FinancialReportGrid theme;
         private DataSet report;
         private bool loading;
+        private bool filtersReady;
+        private int loadVersion;
+        private readonly Timer reloadTimer = new Timer { Interval = 200 };
         private string loadedPeriod;
         private static readonly string[] Metrics = { "SalesCount", "SoldQty", "ReturnedQty", "NetSoldQty", "SalesValue", "ReturnValue",
             "NetSales", "CostValue", "Profit", "Commission", "Incentive", "NetAssignedQty", "AdjustmentQty",
@@ -49,8 +52,12 @@ namespace PosBranch_Win.Reports.FinancialReports
             StyleDateEditor(to);
             from.FormatString = to.FormatString = "dd/MM/yyyy";
             from.MaskInput = to.MaskInput = "{date}";
-            period.ValueChanged += (sender, args) => ApplyPeriod();
+            period.ValueChanged += (sender, args) => { ApplyPeriod(); ScheduleReload(); };
             period.Value = "This Month";
+            salesman.ValueChanged += (sender, args) => ScheduleReload();
+            from.ValueChanged += (sender, args) => { if (Convert.ToString(period.Value) == "Custom") ScheduleReload(); };
+            to.ValueChanged += (sender, args) => { if (Convert.ToString(period.Value) == "Custom") ScheduleReload(); };
+            reloadTimer.Tick += async (sender, args) => await LoadReportAsync(false);
             AddFilter(filters, "Salesman", salesman);
             AddFilter(filters, "Period", period);
             AddFilter(filters, "From", from);
@@ -64,7 +71,7 @@ namespace PosBranch_Win.Reports.FinancialReports
             AddButton(actions, "Column Chooser", () => theme.ShowColumnChooserForm());
             AddButton(actions, "Expand All", () => grid.Rows.ExpandAll(true));
             AddButton(actions, "Collapse All", () => grid.Rows.CollapseAll(true));
-            AddButton(actions, "Reset Filters", () => { salesman.Value = 0; period.Value = "This Month"; ApplyPeriod(); theme.ClearFilters(); });
+            AddButton(actions, "Reset Filters", () => { salesman.Value = 0; period.Value = "This Month"; ApplyPeriod(); theme.ClearFilters(); ScheduleReload(); });
             var toggle = AddButton(actions, "Hide Selection", null);
             toggle.Click += (sender, args) => { filters.Visible = !filters.Visible; toggle.Text = filters.Visible ? "Hide Selection" : "View Selection"; };
             var footer = new UltraPanel { Dock = DockStyle.Bottom };
@@ -93,12 +100,17 @@ namespace PosBranch_Win.Reports.FinancialReports
                                 (Convert.ToBoolean(row["CancelFlag"]) ? " (Cancelled)" : ""));
                     }
                     salesman.Value = 0;
+                    filtersReady = true;
                     await LoadReportAsync();
                 }
                 catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             };
             FormClosing += (sender, args) => theme.SaveLayout();
-            Disposed += (sender, args) => report?.Dispose();
+            Disposed += (sender, args) =>
+            {
+                reloadTimer.Dispose();
+                report?.Dispose();
+            };
             KeyDown += async (sender, args) =>
             {
                 if (args.KeyCode == Keys.F5) { args.SuppressKeyPress = true; await LoadReportAsync(); }
@@ -121,15 +133,35 @@ namespace PosBranch_Win.Reports.FinancialReports
             }
         }
 
-        private async Task LoadReportAsync()
+        private void ScheduleReload()
         {
-            if (loading) return;
+            if (!filtersReady || IsDisposed || Disposing) return;
+            ++loadVersion;
+            loading = true;
+            grid.Enabled = false;
+            UseWaitCursor = true;
+            reloadTimer.Stop();
+            reloadTimer.Start();
+        }
+
+        private async Task LoadReportAsync(bool showInvalidDateMessage = true)
+        {
+            reloadTimer.Stop();
+            int version = ++loadVersion;
             if (!(from.Value is DateTime start) || !(to.Value is DateTime end) || start.Date > end.Date)
             {
-                MessageBox.Show(this, "Choose a valid date range.", Text); return;
+                theme.BindData(null);
+                report?.Dispose();
+                report = null;
+                loading = false;
+                grid.Enabled = true;
+                UseWaitCursor = false;
+                if (showInvalidDateMessage) MessageBox.Show(this, "Choose a valid date range.", Text);
+                return;
             }
             int id = salesman.Value is int selected ? selected : 0;
             loading = true;
+            grid.Enabled = false;
             UseWaitCursor = true;
             try
             {
@@ -137,15 +169,32 @@ namespace PosBranch_Win.Reports.FinancialReports
                 {
                     using (var repository = new SalesmanRepository()) return repository.GroupItemReport(id, start, end);
                 });
-                if (IsDisposed || Disposing) { data.Dispose(); return; }
+                if (IsDisposed || Disposing || version != loadVersion) { data.Dispose(); return; }
                 var old = report;
                 report = data;
                 theme.BindData(report.Tables[0]);
                 old?.Dispose();
-                loadedPeriod = $"{start:dd-MMM-yyyy} to {end:dd-MMM-yyyy} | Current stock as of report load";
+                loadedPeriod = $"{start:dd-MMM-yyyy} to {end:dd-MMM-yyyy} | Current stock for items with period activity";
             }
-            catch (Exception ex) { if (!IsDisposed) MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-            finally { loading = false; if (!IsDisposed) UseWaitCursor = false; }
+            catch (Exception ex)
+            {
+                if (!IsDisposed && !Disposing && version == loadVersion)
+                {
+                    theme.BindData(null);
+                    report?.Dispose();
+                    report = null;
+                    MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            finally
+            {
+                if (!IsDisposed && !Disposing && version == loadVersion)
+                {
+                    loading = false;
+                    grid.Enabled = true;
+                    UseWaitCursor = false;
+                }
+            }
         }
 
         private void ConfigureLayout(object sender, InitializeLayoutEventArgs args)
@@ -179,6 +228,7 @@ namespace PosBranch_Win.Reports.FinancialReports
 
         private void Preview(bool header)
         {
+            if (loading) return;
             if (report == null || grid.Rows.Count == 0) { MessageBox.Show(this, "No report data.", Text); return; }
             try
             {
@@ -196,6 +246,7 @@ namespace PosBranch_Win.Reports.FinancialReports
 
         private void ExportGrid()
         {
+            if (loading) return;
             if (report == null || grid.Rows.Count == 0) { MessageBox.Show(this, "No report data.", Text); return; }
             using (var dialog = new SaveFileDialog { Filter = ReportPdfExporter.CsvAndPdfFilter, FileName = $"SalesmanReport_{DateTime.Today:yyyyMMdd}.csv" })
             {
