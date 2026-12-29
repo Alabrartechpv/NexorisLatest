@@ -3706,6 +3706,7 @@ namespace PosBranch_Win.DialogBox
                     getItem.Order_Cycle_Days,
                     getItem.Box_Quantity,
                     getItem.Is_Perishable);
+                ItemMaster.SetIsBlackItem(getItem.IsBlackItem);
 
 
                 // Load and set HSN code into textBox4 if present
