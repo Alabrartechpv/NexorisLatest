@@ -54,63 +54,6 @@ namespace Repository.TransactionRepository
         private const string OPERATION_GETBYID = "GETBYID";
         private const string OPERATION_PRINT = "Print";
         private const string OPERATION_SOLDITEMHISTORY = "SOLDITEMHISTORY";
-        private static bool _salesDetailsBlackColumnEnsured = false;
-
-        private void EnsureSalesDetailsBlackItemColumn(IDbTransaction trans)
-        {
-            if (_salesDetailsBlackColumnEnsured)
-                return;
-
-            const string ensureSql = @"
-IF OBJECT_ID('ItemMaster', 'U') IS NOT NULL
-   AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('ItemMaster') AND name = 'IsBlackItem')
-    ALTER TABLE ItemMaster ADD IsBlackItem BIT NOT NULL DEFAULT 0;
-
-IF OBJECT_ID('SDetails', 'U') IS NOT NULL
-   AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('SDetails') AND name = 'IsBlackItem')
-    ALTER TABLE SDetails ADD IsBlackItem BIT NOT NULL DEFAULT 0;
-
-IF OBJECT_ID('SalesDetails', 'U') IS NOT NULL
-   AND NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('SalesDetails') AND name = 'IsBlackItem')
-    ALTER TABLE SalesDetails ADD IsBlackItem BIT NOT NULL DEFAULT 0;";
-            DataConnection.Execute(ensureSql, null, trans, commandType: CommandType.Text);
-            _salesDetailsBlackColumnEnsured = true;
-        }
-
-        private void StampSalesDetailsBlackItems(long billNo, int branchId, IDbTransaction trans)
-        {
-            if (billNo <= 0)
-                return;
-
-            EnsureSalesDetailsBlackItemColumn(trans);
-
-            const string safeStampSql = @"
-IF OBJECT_ID('SDetails', 'U') IS NOT NULL
-BEGIN
-    EXEC sp_executesql
-        N'UPDATE SD SET SD.IsBlackItem = ISNULL(IM.IsBlackItem, 0)
-          FROM SDetails SD
-          INNER JOIN ItemMaster IM ON SD.ItemId = IM.ItemId
-          WHERE SD.BillNo = @BillNo AND SD.BranchID = @BranchId;',
-        N'@BillNo BIGINT, @BranchId INT',
-        @BillNo = @BillNo,
-        @BranchId = @BranchId;
-END
-IF OBJECT_ID('SalesDetails', 'U') IS NOT NULL
-BEGIN
-    EXEC sp_executesql
-        N'UPDATE SD SET SD.IsBlackItem = ISNULL(IM.IsBlackItem, 0)
-          FROM SalesDetails SD
-          INNER JOIN ItemMaster IM ON SD.ItemId = IM.ItemId
-          WHERE SD.BillNo = @BillNo AND SD.BranchID = @BranchId;',
-        N'@BillNo BIGINT, @BranchId INT',
-        @BillNo = @BillNo,
-        @BranchId = @BranchId;
-END;";
-
-            DataConnection.Execute(safeStampSql, new { BillNo = billNo, BranchId = branchId }, trans, commandType: CommandType.Text);
-        }
-
         #region SaveSales
         // ============================================================================
         // STOCK MANAGEMENT FLOW (Fixed 31-Dec-2025)
@@ -605,8 +548,6 @@ END;";
                 {
                     System.Diagnostics.Debug.WriteLine($"[SalesRepository.SaveSales] SyncQueue enqueue warning: {syncEx.Message}");
                 }
-
-                StampSalesDetailsBlackItems(sales.BillNo, sales.BranchId > 0 ? sales.BranchId : SessionContext.BranchId, trans);
 
                 SalesmanRepository.PostDocument(DataConnection, trans, "SALE", sales.BillNo, dgvItems);
 
@@ -1189,8 +1130,6 @@ END;";
                 {
                 }
 
-                StampSalesDetailsBlackItems(sales.BillNo, sales.BranchId > 0 ? sales.BranchId : SessionContext.BranchId, trans);
-
                 // ATOMIC SYNC QUEUE ENQUEUE (UPDATE via Stored Procedure POS_SyncQueue)
                 try
                 {
@@ -1213,8 +1152,6 @@ END;";
                 {
                     System.Diagnostics.Debug.WriteLine($"[SalesRepository.UpdateSales] SyncQueue enqueue warning: {syncEx.Message}");
                 }
-
-                StampSalesDetailsBlackItems(sales.BillNo, sales.BranchId > 0 ? sales.BranchId : SessionContext.BranchId, trans);
 
                 SalesmanRepository.PostDocument(DataConnection, trans, "SALE", sales.BillNo, dgvItems);
 

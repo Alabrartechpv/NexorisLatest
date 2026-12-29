@@ -612,84 +612,17 @@ namespace PosBranch_Win
         {
             try
             {
-                // Always call _POS_GetGSTSummary so the DataTable has the exact schema expected by the subreport
                 DataTable gstData = new DataTable();
                 using (SqlCommand cmd = new SqlCommand("_POS_GetGSTSummary", (SqlConnection)cn.DataConnection))
                 {
                     cmd.CommandType = CommandType.StoredProcedure;
                     cmd.Parameters.AddWithValue("@BillNo", billNo);
                     cmd.Parameters.AddWithValue("@BranchId", SessionContext.BranchId);
+                    cmd.Parameters.AddWithValue("@ExcludeBlack", excludeBlackItems ? 1 : 0);
 
                     using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
                     {
                         adapt.Fill(gstData);
-                    }
-                }
-
-                if (excludeBlackItems && gstData.Rows.Count > 0)
-                {
-                    // Compute normal-only totals per TaxPer from SDetails
-                    var normalByTax = new Dictionary<double, double>();
-                    var allByTax = new Dictionary<double, double>();
-                    const string taxRatioSql = @"
-IF OBJECT_ID('SDetails', 'U') IS NOT NULL
-BEGIN
-    SELECT
-        ROUND(ISNULL(D.TaxPer, 0), 2) AS TaxPer,
-        SUM(ISNULL(D.TotalAmount, 0)) AS AllTotal,
-        SUM(CASE WHEN ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0 THEN ISNULL(D.TotalAmount, 0) ELSE 0 END) AS NormalTotal
-    FROM SDetails D WITH (NOLOCK)
-    LEFT JOIN ItemMaster IM WITH (NOLOCK) ON D.ItemId = IM.ItemId
-    WHERE D.BillNo = @BillNo
-      AND (@BranchId = 0 OR D.BranchID = @BranchId)
-    GROUP BY ROUND(ISNULL(D.TaxPer, 0), 2);
-END";
-                    using (var ratioRepository = new BaseRepostitory())
-                    using (SqlCommand cmd = new SqlCommand(taxRatioSql, (SqlConnection)ratioRepository.DataConnection))
-                    {
-                        ratioRepository.DataConnection.Open();
-                        cmd.Parameters.AddWithValue("@BillNo", billNo);
-                        cmd.Parameters.AddWithValue("@BranchId", SessionContext.BranchId);
-                        using (SqlDataReader rdr = cmd.ExecuteReader())
-                        {
-                            while (rdr.Read())
-                            {
-                                double tp = Math.Round(Convert.ToDouble(rdr["TaxPer"]), 2);
-                                allByTax[tp] = Convert.ToDouble(rdr["AllTotal"]);
-                                normalByTax[tp] = Convert.ToDouble(rdr["NormalTotal"]);
-                            }
-                        }
-                    }
-
-                    string taxCol = gstData.Columns.Contains("TaxPer") ? "TaxPer"
-                        : (gstData.Columns.Contains("TaxPercentage") ? "TaxPercentage" : null);
-                    if (taxCol != null)
-                    {
-                        for (int idx = gstData.Rows.Count - 1; idx >= 0; idx--)
-                        {
-                            DataRow row = gstData.Rows[idx];
-                            if (row[taxCol] == DBNull.Value) continue;
-                            double tp = Math.Round(Convert.ToDouble(row[taxCol]), 2);
-                            if (!normalByTax.TryGetValue(tp, out double normTotal) || normTotal <= 0)
-                            {
-                                gstData.Rows.RemoveAt(idx);
-                                continue;
-                            }
-                            double allTotal = allByTax.TryGetValue(tp, out double at) && at > 0 ? at : normTotal;
-                            double ratio = normTotal / allTotal;
-                            if (ratio < 0.9999)
-                            {
-                                foreach (DataColumn col in gstData.Columns)
-                                {
-                                    if (string.Equals(col.ColumnName, taxCol, StringComparison.OrdinalIgnoreCase)) continue;
-                                    if (col.DataType == typeof(decimal) || col.DataType == typeof(double) || col.DataType == typeof(float))
-                                    {
-                                        if (row[col] != DBNull.Value)
-                                            row[col] = Convert.ChangeType(Convert.ToDouble(row[col]) * ratio, col.DataType);
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -699,6 +632,7 @@ END";
                 // Set parameters for the GST Summary subreport
                 SetSubreportParameter(subreportDoc, "@BillNo", billNo);
                 SetSubreportParameter(subreportDoc, "@BranchId", SessionContext.BranchId);
+                SetSubreportParameter(subreportDoc, "@ExcludeBlack", excludeBlackItems ? 1 : 0);
             }
             catch (Exception)
             {

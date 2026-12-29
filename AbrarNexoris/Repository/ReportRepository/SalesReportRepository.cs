@@ -55,7 +55,7 @@ namespace Repository.ReportRepository
         /// <param name="fromDate">Start date for filtering</param>
         /// <param name="toDate">End date for filtering</param>
         /// <returns>SalesReportData containing master and detail information</returns>
-        public SalesReportData GetSalesReportDetails(int billNo, DateTime fromDate, DateTime toDate)
+        public SalesReportData GetSalesReportDetails(int billNo, DateTime fromDate, DateTime toDate, bool includeBlack = false)
         {
             SalesReportData reportData = new SalesReportData();
             DataConnection.Open();
@@ -69,6 +69,7 @@ namespace Repository.ReportRepository
                     cmd.Parameters.AddWithValue("@FromDate", fromDate);
                     cmd.Parameters.AddWithValue("@ToDate", effectiveToDate);
                     cmd.Parameters.AddWithValue("@BillNo", billNo);
+                    cmd.Parameters.AddWithValue("@IncludeBlack", includeBlack ? 1 : 0);
 
                     using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
                     {
@@ -127,15 +128,6 @@ namespace Repository.ReportRepository
                             }
 
                             // Link details to master
-                            reportData.Details = FilterOutBlackDetails(billNo, reportData.Details);
-                            if (reportData.Master != null && reportData.Details != null)
-                            {
-                                reportData.Master.SubTotal = reportData.Details.Sum(d => d.Amount);
-                                reportData.Master.TaxAmt = reportData.Details.Sum(d => d.TaxAmt);
-                                reportData.Master.NetAmount = reportData.Details.Sum(d => d.TotalAmount);
-                                reportData.Master.Profit = reportData.Details.Sum(d => d.Profit);
-                            }
-
                             if (reportData.Master != null)
                             {
                                 reportData.Master.Details = reportData.Details;
@@ -163,7 +155,7 @@ namespace Repository.ReportRepository
         /// <param name="toDate">End date</param>
         /// <param name="branchId">Branch ID</param>
         /// <returns>List of sales bills</returns>
-        public List<SalesReportMaster> GetSalesBills(DateTime fromDate, DateTime toDate, int branchId = 0)
+        public List<SalesReportMaster> GetSalesBills(DateTime fromDate, DateTime toDate, int branchId = 0, bool includeBlack = false)
         {
             List<SalesReportMaster> bills = new List<SalesReportMaster>();
             DataConnection.Open();
@@ -181,6 +173,7 @@ namespace Repository.ReportRepository
                     {
                         cmd.Parameters.AddWithValue("@BranchId", branchId);
                     }
+                    cmd.Parameters.AddWithValue("@IncludeBlack", includeBlack ? 1 : 0);
 
                     using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
                     {
@@ -205,8 +198,6 @@ namespace Repository.ReportRepository
                                     Profit = Convert.ToDouble(row["Profit"])
                                 });
                             }
-
-                            bills = FilterAndAdjustBlackBills(bills, branchId);
                         }
                     }
                 }
@@ -223,128 +214,103 @@ namespace Repository.ReportRepository
             return bills;
         }
 
-        private List<SalesReportDetail> FilterOutBlackDetails(int billNo, List<SalesReportDetail> details)
+        public sealed class SalesBillsWithDetailsResult
         {
-            if (details == null || details.Count == 0)
-                return details;
-
-            try
-            {
-                var blackSlNos = new HashSet<int>();
-                const string sql = @"
-IF OBJECT_ID('SDetails', 'U') IS NOT NULL
-BEGIN
-    SELECT DISTINCT D.SlNO
-    FROM SDetails D WITH (NOLOCK)
-    LEFT JOIN ItemMaster IM WITH (NOLOCK) ON D.ItemId = IM.ItemId
-    WHERE D.BillNo = @BillNo
-      AND ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 1;
-END";
-                using (SqlCommand cmd = new SqlCommand(sql, (SqlConnection)DataConnection))
-                {
-                    cmd.Parameters.AddWithValue("@BillNo", billNo);
-                    using (SqlDataReader rdr = cmd.ExecuteReader())
-                    {
-                        while (rdr.Read())
-                        {
-                            if (rdr[0] != DBNull.Value)
-                                blackSlNos.Add(Convert.ToInt32(rdr[0]));
-                        }
-                    }
-                }
-
-                if (blackSlNos.Count > 0)
-                {
-                    return details.Where(d => !blackSlNos.Contains(d.SlNo)).ToList();
-                }
-            }
-            catch
-            {
-                // Keep original details if schema check fails
-            }
-
-            return details;
+            public List<SalesReportMaster> Bills { get; set; } = new List<SalesReportMaster>();
+            public Dictionary<int, List<SalesReportDetail>> DetailsByBill { get; set; } = new Dictionary<int, List<SalesReportDetail>>();
         }
 
-        private List<SalesReportMaster> FilterAndAdjustBlackBills(List<SalesReportMaster> bills, int branchId)
+        public SalesBillsWithDetailsResult GetSalesBillsWithDetails(DateTime fromDate, DateTime toDate, int branchId = 0, bool includeBlack = false)
         {
-            if (bills == null || bills.Count == 0)
-                return bills;
+            var result = new SalesBillsWithDetailsResult();
+            var bills = result.Bills;
+            var detailsByBill = result.DetailsByBill;
+            if (DataConnection.State != ConnectionState.Open)
+                DataConnection.Open();
 
             try
             {
-                string billList = string.Join(",", bills.Select(b => b.BillNo).Distinct());
-                if (string.IsNullOrEmpty(billList))
-                    return bills;
-
-                string sql = $@"
-IF OBJECT_ID('SDetails', 'U') IS NOT NULL
-BEGIN
-    SELECT
-        D.BillNo,
-        SUM(CASE WHEN ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0 THEN 1 ELSE 0 END) AS NormalCount,
-        SUM(CASE WHEN ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0 THEN ISNULL(D.Amount, 0) ELSE 0 END) AS NormalSubTotal,
-        SUM(CASE WHEN ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0 THEN ISNULL(D.TaxAmt, 0) ELSE 0 END) AS NormalTaxAmt,
-        SUM(CASE WHEN ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0 THEN ISNULL(D.TotalAmount, 0) ELSE 0 END) AS NormalNetAmount,
-        SUM(CASE WHEN ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0 THEN ISNULL(D.MarginAmt, 0) ELSE 0 END) AS NormalProfit
-    FROM SDetails D WITH (NOLOCK)
-    LEFT JOIN ItemMaster IM WITH (NOLOCK) ON D.ItemId = IM.ItemId
-    WHERE D.BillNo IN ({billList})
-      AND (@BranchId = 0 OR D.BranchID = @BranchId)
-    GROUP BY D.BillNo;
-END";
-                var summaryByBill = new Dictionary<int, NormalBillSummary>();
-                using (SqlCommand cmd = new SqlCommand(sql, (SqlConnection)DataConnection))
+                using (SqlCommand cmd = new SqlCommand("dbo.POS_SalesDetailsReport_Fast", (SqlConnection)DataConnection))
                 {
+                    cmd.CommandType = CommandType.StoredProcedure;
+                    cmd.CommandTimeout = 120;
+                    DateTime effectiveToDate = toDate.TimeOfDay == TimeSpan.Zero ? toDate.Date.AddDays(1).AddMilliseconds(-3) : toDate;
+                    cmd.Parameters.AddWithValue("@FromDate", fromDate);
+                    cmd.Parameters.AddWithValue("@ToDate", effectiveToDate);
                     cmd.Parameters.AddWithValue("@BranchId", branchId);
-                    using (SqlDataReader rdr = cmd.ExecuteReader())
+                    cmd.Parameters.AddWithValue("@IncludeBlack", includeBlack ? 1 : 0);
+
+                    using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
                     {
-                        while (rdr.Read())
+                        DataSet ds = new DataSet();
+                        adapt.Fill(ds);
+
+                        if (ds.Tables.Count > 0 && ds.Tables[0] != null)
                         {
-                            int bNo = Convert.ToInt32(rdr["BillNo"]);
-                            summaryByBill[bNo] = new NormalBillSummary
+                            foreach (DataRow row in ds.Tables[0].Rows)
                             {
-                                NormalCount = Convert.ToInt32(rdr["NormalCount"]),
-                                SubTotal = Convert.ToDouble(rdr["NormalSubTotal"]),
-                                TaxAmt = Convert.ToDouble(rdr["NormalTaxAmt"]),
-                                NetAmt = Convert.ToDouble(rdr["NormalNetAmount"]),
-                                Profit = Convert.ToDouble(rdr["NormalProfit"])
-                            };
+                                bills.Add(new SalesReportMaster
+                                {
+                                    BillNo = Convert.ToInt32(row["BillNo"]),
+                                    BillDate = Convert.ToDateTime(row["BillDate"]),
+                                    CustomerName = row["customername"]?.ToString() ?? "",
+                                    PaymodeName = row["paymodename"]?.ToString() ?? "",
+                                    CashMode = row.Table.Columns.Contains("CashMode") ? (row["CashMode"]?.ToString() ?? "") : "",
+                                    TaxAmt = Convert.ToDouble(row["TaxAmt"]),
+                                    SubTotal = Convert.ToDouble(row["SubTotal"]),
+                                    NetAmount = Convert.ToDouble(row["NetAmount"]),
+                                    Profit = Convert.ToDouble(row["Profit"])
+                                });
+                            }
+                        }
+
+                        if (ds.Tables.Count > 1 && ds.Tables[1] != null)
+                        {
+                            foreach (DataRow detailRow in ds.Tables[1].Rows)
+                            {
+                                int bNo = Convert.ToInt32(detailRow["BillNo"]);
+                                List<SalesReportDetail> list;
+                                if (!detailsByBill.TryGetValue(bNo, out list))
+                                {
+                                    list = new List<SalesReportDetail>();
+                                    detailsByBill[bNo] = list;
+                                }
+
+                                list.Add(new SalesReportDetail
+                                {
+                                    BillNo = bNo,
+                                    SlNo = Convert.ToInt32(detailRow["slno"]),
+                                    ItemName = detailRow["ItemName"]?.ToString() ?? "",
+                                    Barcode = detailRow["barcode"]?.ToString() ?? "",
+                                    Unit = detailRow["Unit"]?.ToString() ?? "",
+                                    Packing = detailRow["Packing"]?.ToString() ?? "",
+                                    Qty = Convert.ToDouble(detailRow["qty"]),
+                                    UnitPrice = Convert.ToDouble(detailRow["UnitPrice"]),
+                                    Amount = Convert.ToDouble(detailRow["amount"]),
+                                    MarginPer = Convert.ToDouble(detailRow["MarginPer"]) / 100,
+                                    Profit = Convert.ToDouble(detailRow["MarginAmt"]),
+                                    TaxPer = Convert.ToDouble(detailRow["TaxPer"]) / 100,
+                                    TaxAmt = Convert.ToDouble(detailRow["TaxAmt"]),
+                                    TotalAmount = Convert.ToDouble(detailRow["TotalAmount"]),
+                                    GroupName = detailRow.Table.Columns.Contains("GroupName") ? detailRow["GroupName"]?.ToString() ?? "" : "",
+                                    CategoryName = detailRow.Table.Columns.Contains("CategoryName") ? detailRow["CategoryName"]?.ToString() ?? "" : ""
+                                });
+                            }
                         }
                     }
                 }
-
-                var result = new List<SalesReportMaster>(bills.Count);
-                foreach (var bill in bills)
-                {
-                    NormalBillSummary s;
-                    if (summaryByBill.TryGetValue(bill.BillNo, out s))
-                    {
-                        if (s.NormalCount <= 0)
-                            continue; // Pure black-item bill: hide completely
-
-                        bill.SubTotal = s.SubTotal;
-                        bill.TaxAmt = s.TaxAmt;
-                        bill.NetAmount = s.NetAmt;
-                        bill.Profit = s.Profit;
-                    }
-                    result.Add(bill);
-                }
-                return result;
             }
-            catch
+            catch (Exception ex)
             {
-                return bills;
+                throw new Exception($"Error retrieving fast sales details report. {ex.Message}", ex);
             }
-        }
+            finally
+            {
+                if (DataConnection.State == ConnectionState.Open)
+                    DataConnection.Close();
+            }
 
-        private sealed class NormalBillSummary
-        {
-            public int NormalCount { get; set; }
-            public double SubTotal { get; set; }
-            public double TaxAmt { get; set; }
-            public double NetAmt { get; set; }
-            public double Profit { get; set; }
+            return result;
         }
     }
 }
