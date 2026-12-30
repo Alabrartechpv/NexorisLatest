@@ -98,6 +98,7 @@ namespace PosBranch_Win.Reports.PurchaseReports
         }
 
         private Infragistics.Win.UltraWinEditors.UltraCheckEditor chkActiveGroupCategory;
+        private Infragistics.Win.UltraWinEditors.UltraCheckEditor chkIncludeBlackPurchases;
         private Infragistics.Win.Misc.UltraLabel lblGroup;
         private Infragistics.Win.UltraWinEditors.UltraTextEditor txt_Group;
         private Infragistics.Win.Misc.UltraButton btn_Group;
@@ -1871,15 +1872,50 @@ namespace PosBranch_Win.Reports.PurchaseReports
                 dsHierarchical.Tables["PurchaseDetail"].Clear();
                 dsHierarchical.Tables["PurchaseMaster"].Clear();
 
-                // STEP 4: Load master data
-                LoadMasterData(fromDate, toDate);
-
-                // STEP 5: Load detail data
-                LoadAllDetailData(fromDate, toDate);
-
-                // STEP 6: Recreate relation
+                // STEP 4 & 5: Load master + all details in ONE fast SP call (no N+1 loop)
+                var fastData = reportRepository.GetPurchaseBillsWithDetails(fromDate, toDate, SessionContext.BranchId, IsIncludeBlackPurchases());
                 DataTable masterTable = dsHierarchical.Tables["PurchaseMaster"];
                 DataTable detailTable = dsHierarchical.Tables["PurchaseDetail"];
+
+                foreach (var bill in fastData.Masters)
+                {
+                    if (bill.PurchaseNo > 0)
+                    {
+                        DataRow row = masterTable.NewRow();
+                        row["PurchaseNo"] = bill.PurchaseNo;
+                        row["PurchaseDate"] = bill.PurchaseDate;
+                        row["InvoiceNo"] = bill.InvoiceNo ?? "";
+                        row["InvoiceDate"] = bill.InvoiceDate;
+                        row["VendorName"] = bill.VendorName ?? "";
+                        row["Paymode"] = bill.Paymode ?? "";
+                        row["SubTotal"] = bill.SubTotal;
+                        row["GrandTotal"] = bill.GrandTotal;
+                        row["PayedAmount"] = bill.PayedAmount;
+                        row["BilledBy"] = bill.BilledBy ?? "";
+                        masterTable.Rows.Add(row);
+                    }
+                }
+
+                var loadedPurchaseNos = new HashSet<int>(masterTable.AsEnumerable().Select(r => r.Field<int>("PurchaseNo")));
+                foreach (var detail in fastData.Details)
+                {
+                    if (!loadedPurchaseNos.Contains(detail.PurchaseNo)) continue;
+                    DataRow row = detailTable.NewRow();
+                    row["PurchaseNo"] = detail.PurchaseNo;
+                    row["SlNo"] = detail.SlNo;
+                    row["ItemName"] = detail.ItemName ?? "";
+                    row["BarCode"] = detail.BarCode ?? "";
+                    PopulateDetailRowGroupAndCategory(row, detail);
+                    row["Unit"] = detail.Unit ?? "";
+                    row["Packing"] = detail.Packing ?? "";
+                    row["Qty"] = detail.Qty;
+                    row["Cost"] = detail.Cost;
+                    row["Amount"] = detail.Amount;
+                    row["Free"] = detail.Free;
+                    detailTable.Rows.Add(row);
+                }
+
+                // STEP 6: Recreate relation
 
                 DataRelation relation = new DataRelation(
                     "MasterDetail",
@@ -1935,12 +1971,17 @@ namespace PosBranch_Win.Reports.PurchaseReports
         /// <summary>
         /// Load master data (Purchase Bills)
         /// </summary>
+        private bool IsIncludeBlackPurchases()
+        {
+            return SessionContext.IsAdmin && chkIncludeBlackPurchases != null && chkIncludeBlackPurchases.Checked;
+        }
+
         private void LoadMasterData(DateTime fromDate, DateTime toDate)
         {
             try
             {
                 int branchId = SessionContext.BranchId;
-                List<PurchaseReportMaster> masterData = reportRepository.GetPurchaseBills(fromDate, toDate, branchId);
+                List<PurchaseReportMaster> masterData = reportRepository.GetPurchaseBills(fromDate, toDate, branchId, IsIncludeBlackPurchases());
                 DataTable masterTable = dsHierarchical.Tables["PurchaseMaster"];
 
                 foreach (var bill in masterData)
@@ -1985,7 +2026,7 @@ namespace PosBranch_Win.Reports.PurchaseReports
                 // Load details for each purchase
                 foreach (int purchaseNo in purchaseNumbers)
                 {
-                    PurchaseReportData reportData = reportRepository.GetPurchaseReportDetails(purchaseNo);
+                    PurchaseReportData reportData = reportRepository.GetPurchaseReportDetails(purchaseNo, IsIncludeBlackPurchases());
 
                     if (reportData?.Details != null && reportData.Details.Count > 0)
                     {
@@ -2585,15 +2626,17 @@ namespace PosBranch_Win.Reports.PurchaseReports
                 dsHierarchical.Tables["PurchaseDetail"].Clear();
                 dsHierarchical.Tables["PurchaseMaster"].Clear();
 
-                // Step 3: Load master data from database
+                // Step 3: Load master + details in ONE fast SP call (no N+1 loop)
                 int branchId = SessionContext.BranchId;
-                List<PurchaseReportMaster> masterData = reportRepository.GetPurchaseBills(fromDate, toDate, branchId);
+                var fastData = reportRepository.GetPurchaseBillsWithDetails(fromDate, toDate, branchId, IsIncludeBlackPurchases());
 
                 // Step 4: Apply filters to master data BEFORE adding to DataTable
-                var filteredMasterData = ApplyMasterFilters(masterData);
+                var filteredMasterData = ApplyMasterFilters(fastData.Masters);
 
                 // Step 5: Add filtered master data to DataTable
                 DataTable masterTable = dsHierarchical.Tables["PurchaseMaster"];
+                DataTable detailTable = dsHierarchical.Tables["PurchaseDetail"];
+                var filteredPurchaseNos = new HashSet<int>();
                 foreach (var bill in filteredMasterData)
                 {
                     if (bill.PurchaseNo > 0)
@@ -2610,13 +2653,27 @@ namespace PosBranch_Win.Reports.PurchaseReports
                         row["PayedAmount"] = bill.PayedAmount;
                         row["BilledBy"] = bill.BilledBy ?? "";
                         masterTable.Rows.Add(row);
+                        filteredPurchaseNos.Add(bill.PurchaseNo);
                     }
                 }
 
-                // Step 6: Load details only for filtered purchases
-                if (masterTable.Rows.Count > 0)
+                // Step 6: Attach details for filtered purchases from the same single SP result
+                foreach (var detail in fastData.Details)
                 {
-                    LoadDetailsForFilteredPurchases();
+                    if (!filteredPurchaseNos.Contains(detail.PurchaseNo)) continue;
+                    DataRow row = detailTable.NewRow();
+                    row["PurchaseNo"] = detail.PurchaseNo;
+                    row["SlNo"] = detail.SlNo;
+                    row["ItemName"] = detail.ItemName ?? "";
+                    row["BarCode"] = detail.BarCode ?? "";
+                    PopulateDetailRowGroupAndCategory(row, detail);
+                    row["Unit"] = detail.Unit ?? "";
+                    row["Packing"] = detail.Packing ?? "";
+                    row["Qty"] = detail.Qty;
+                    row["Cost"] = detail.Cost;
+                    row["Amount"] = detail.Amount;
+                    row["Free"] = detail.Free;
+                    detailTable.Rows.Add(row);
                 }
 
                 // Step 7: Recreate the relation
@@ -2696,7 +2753,7 @@ namespace PosBranch_Win.Reports.PurchaseReports
                 // Load details for each filtered purchase
                 foreach (int purchaseNo in purchaseNumbers)
                 {
-                    PurchaseReportData reportData = reportRepository.GetPurchaseReportDetails(purchaseNo);
+                    PurchaseReportData reportData = reportRepository.GetPurchaseReportDetails(purchaseNo, IsIncludeBlackPurchases());
 
                     if (reportData?.Details != null && reportData.Details.Count > 0)
                     {
@@ -2950,6 +3007,23 @@ namespace PosBranch_Win.Reports.PurchaseReports
             btnClearGroupCategory.Click += BtnClearGroupCategory_Click;
 
             ultraPanelControls.ClientArea.Controls.Add(chkActiveGroupCategory);
+
+            chkIncludeBlackPurchases = new Infragistics.Win.UltraWinEditors.UltraCheckEditor();
+            chkIncludeBlackPurchases.Text = "Include Black Purchases";
+            chkIncludeBlackPurchases.Location = new Point(835, 46);
+            chkIncludeBlackPurchases.Size = new Size(185, 20);
+            chkIncludeBlackPurchases.Checked = false;
+            chkIncludeBlackPurchases.Visible = SessionContext.IsAdmin;
+            chkIncludeBlackPurchases.Appearance.ForeColor = Color.FromArgb(140, 29, 24);
+            chkIncludeBlackPurchases.Appearance.FontData.Name = "Tahoma";
+            chkIncludeBlackPurchases.Appearance.FontData.SizeInPoints = 9;
+            chkIncludeBlackPurchases.Appearance.FontData.Bold = DefaultableBoolean.True;
+            chkIncludeBlackPurchases.CheckedChanged += (sender, e) =>
+            {
+                if (!isLoading)
+                    LoadPurchaseDataWithFilters();
+            };
+            ultraPanelControls.ClientArea.Controls.Add(chkIncludeBlackPurchases);
             ultraPanelControls.ClientArea.Controls.Add(lblGroup);
             ultraPanelControls.ClientArea.Controls.Add(txt_Group);
             ultraPanelControls.ClientArea.Controls.Add(btn_Group);

@@ -10,6 +10,12 @@ using System.Threading.Tasks;
 
 namespace Repository.ReportRepository
 {
+    public class PurchaseBillsWithDetailsResult
+    {
+        public List<PurchaseReportMaster> Masters { get; set; } = new List<PurchaseReportMaster>();
+        public List<PurchaseReportDetail> Details { get; set; } = new List<PurchaseReportDetail>();
+    }
+
     public class PurchaseReportRepository : BaseRepostitory
     {
         private static int SafeInt(object value)
@@ -41,7 +47,7 @@ namespace Repository.ReportRepository
         /// </summary>
         /// <param name="purchaseNo">Purchase Number to get details for</param>
         /// <returns>PurchaseReportData containing master and detail information</returns>
-        public PurchaseReportData GetPurchaseReportDetails(int purchaseNo)
+        public PurchaseReportData GetPurchaseReportDetails(int purchaseNo, bool includeBlack = false)
         {
             PurchaseReportData reportData = new PurchaseReportData();
             DataConnection.Open();
@@ -52,6 +58,7 @@ namespace Repository.ReportRepository
                 {
                     cmd.CommandType = CommandType.StoredProcedure;
                     cmd.Parameters.AddWithValue("@PurchaseNo", purchaseNo);
+                    cmd.Parameters.AddWithValue("@IncludeBlack", includeBlack ? 1 : 0);
 
                     using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
                     {
@@ -128,7 +135,7 @@ namespace Repository.ReportRepository
         /// <param name="toDate">End date</param>
         /// <param name="branchId">Branch ID</param>
         /// <returns>List of purchase bills</returns>
-        public List<PurchaseReportMaster> GetPurchaseBills(DateTime fromDate, DateTime toDate, int branchId = 0)
+        public List<PurchaseReportMaster> GetPurchaseBills(DateTime fromDate, DateTime toDate, int branchId = 0, bool includeBlack = false)
         {
             List<PurchaseReportMaster> bills = new List<PurchaseReportMaster>();
             DataConnection.Open();
@@ -141,6 +148,7 @@ namespace Repository.ReportRepository
                     cmd.Parameters.AddWithValue("@FromDate", fromDate);
                     cmd.Parameters.AddWithValue("@ToDate", toDate);
                     cmd.Parameters.AddWithValue("@BranchId", branchId); // Always pass BranchId (even if 0)
+                    cmd.Parameters.AddWithValue("@IncludeBlack", includeBlack ? 1 : 0);
 
                     using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
                     {
@@ -180,6 +188,86 @@ namespace Repository.ReportRepository
             }
 
             return bills;
+        }
+
+        /// <summary>
+        /// Fast 1-call loader: returns both master bills and all detail lines in ONE round-trip.
+        /// </summary>
+        public PurchaseBillsWithDetailsResult GetPurchaseBillsWithDetails(DateTime fromDate, DateTime toDate, int branchId = 0, bool includeBlack = false)
+        {
+            var result = new PurchaseBillsWithDetailsResult();
+            bool openedHere = false;
+            try
+            {
+                if (DataConnection.State != ConnectionState.Open)
+                {
+                    DataConnection.Open();
+                    openedHere = true;
+                }
+
+                using (SqlCommand cmd = new SqlCommand("POS_PurchaseDetailsReport_Fast", (SqlConnection)DataConnection))
+                {
+                    cmd.CommandType = CommandType.StoredProcedure;
+                    cmd.CommandTimeout = 60;
+                    cmd.Parameters.AddWithValue("@FromDate", fromDate);
+                    cmd.Parameters.AddWithValue("@ToDate", toDate);
+                    cmd.Parameters.AddWithValue("@BranchId", branchId);
+                    cmd.Parameters.AddWithValue("@IncludeBlack", includeBlack ? 1 : 0);
+
+                    using (SqlDataAdapter adapt = new SqlDataAdapter(cmd))
+                    {
+                        DataSet ds = new DataSet();
+                        adapt.Fill(ds);
+
+                        if (ds.Tables.Count > 0 && ds.Tables[0] != null)
+                        {
+                            foreach (DataRow row in ds.Tables[0].Rows)
+                            {
+                                result.Masters.Add(new PurchaseReportMaster
+                                {
+                                    PurchaseNo = SafeInt(row["PurchaseNo"]),
+                                    PurchaseDate = SafeDateTime(row["PurchaseDate"]),
+                                    InvoiceNo = SafeString(row["InvoiceNo"]),
+                                    InvoiceDate = SafeDateTime(row["InvoiceDate"]),
+                                    VendorName = SafeString(row["VendorName"]),
+                                    Paymode = SafeString(row["Paymode"]),
+                                    SubTotal = SafeDouble(row["SubTotal"]),
+                                    GrandTotal = SafeDouble(row["GrandTotal"]),
+                                    PayedAmount = SafeDouble(row["PayedAmount"]),
+                                    BilledBy = SafeString(row["BilledBy"])
+                                });
+                            }
+                        }
+
+                        if (ds.Tables.Count > 1 && ds.Tables[1] != null)
+                        {
+                            foreach (DataRow row in ds.Tables[1].Rows)
+                            {
+                                result.Details.Add(new PurchaseReportDetail
+                                {
+                                    PurchaseNo = SafeInt(row["PurchaseNo"]),
+                                    SlNo = SafeInt(row["SlNo"]),
+                                    ItemName = SafeString(row["ItemName"]),
+                                    BarCode = SafeString(row["BarCode"]),
+                                    Unit = SafeString(row["Unit"]),
+                                    Packing = SafeString(row["Packing"]),
+                                    Qty = SafeDouble(row["Qty"]),
+                                    Cost = SafeDouble(row["Cost"]),
+                                    Amount = SafeDouble(row["Amount"]),
+                                    Free = SafeDouble(row["Free"])
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                if (openedHere && DataConnection.State == ConnectionState.Open)
+                    DataConnection.Close();
+            }
+
+            return result;
         }
     }
 }

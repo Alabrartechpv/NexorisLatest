@@ -49,7 +49,8 @@ CREATE PROCEDURE [dbo].[POS_DatewisePurchaseReport]
     @FinYearId       INT           = 0,
     @VendorLedgerId  INT           = 0,
     @ItemSearch      NVARCHAR(200) = NULL,
-    @ViewMode        VARCHAR(30)   = ''DETAILED''
+    @ViewMode        VARCHAR(30)   = ''DETAILED'',
+    @IncludeBlack    BIT           = 0
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -116,6 +117,7 @@ BEGIN
             ORDER BY CASE WHEN ps.UnitId = D.UnitId THEN 0 WHEN ps.IsBaseUnit = ''Y'' THEN 1 ELSE 2 END
         ) PS
         WHERE ISNULL(M.CancelFlag, 0) = 0
+          AND (@IncludeBlack = 1 OR ISNULL(D.IsBlackItem, 0) = 0)
           AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
           AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
           AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)
@@ -169,6 +171,7 @@ BEGIN
             ORDER BY CASE WHEN ps.UnitId = D.UnitId THEN 0 WHEN ps.IsBaseUnit = ''Y'' THEN 1 ELSE 2 END
         ) PS
         WHERE ISNULL(M.CancelFlag, 0) = 0
+          AND (@IncludeBlack = 1 OR ISNULL(D.IsBlackItem, 0) = 0)
           AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
           AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
           AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)
@@ -223,6 +226,7 @@ BEGIN
             ORDER BY CASE WHEN ps.UnitId = D.UnitId THEN 0 WHEN ps.IsBaseUnit = ''Y'' THEN 1 ELSE 2 END
         ) PS
         WHERE ISNULL(M.CancelFlag, 0) = 0
+          AND (@IncludeBlack = 1 OR ISNULL(D.IsBlackItem, 0) = 0)
           AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
           AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
           AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)
@@ -367,6 +371,7 @@ OUTER APPLY (
     ORDER BY CASE WHEN ps.UnitId = D.UnitId THEN 0 WHEN ps.IsBaseUnit = 'Y' THEN 1 ELSE 2 END
 ) PS
 WHERE ISNULL(M.CancelFlag, 0) = 0
+  AND ISNULL(D.IsBlackItem, 0) = 0
   AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
   AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
   AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)
@@ -416,6 +421,7 @@ OUTER APPLY (
     ORDER BY CASE WHEN ps.UnitId = D.UnitId THEN 0 WHEN ps.IsBaseUnit = 'Y' THEN 1 ELSE 2 END
 ) PS
 WHERE ISNULL(M.CancelFlag, 0) = 0
+  AND ISNULL(D.IsBlackItem, 0) = 0
   AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
   AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
   AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)
@@ -465,6 +471,7 @@ OUTER APPLY (
     ORDER BY CASE WHEN ps.UnitId = D.UnitId THEN 0 WHEN ps.IsBaseUnit = 'Y' THEN 1 ELSE 2 END
 ) PS
 WHERE ISNULL(M.CancelFlag, 0) = 0
+  AND ISNULL(D.IsBlackItem, 0) = 0
   AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
   AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
   AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)
