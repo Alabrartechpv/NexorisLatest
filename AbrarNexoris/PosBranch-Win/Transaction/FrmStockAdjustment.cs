@@ -1,4 +1,4 @@
-using System.Data.SqlClient;
+﻿using System.Data.SqlClient;
 using ModelClass;
 using ModelClass.TransactionModels;
 using PosBranch_Win.DialogBox;
@@ -30,6 +30,7 @@ namespace PosBranch_Win.Transaction
 
         // DataTable to hold the grid data
         private DataTable stockAdjustmentTable;
+        private Dictionary<long, int> assignedStockOwners = new Dictionary<long, int>();
         private bool _isSaving = false;
 
         // Column state persistence
@@ -117,6 +118,8 @@ ORDER BY d.SlNo;", (SqlConnection)repository.DataConnection))
 
         public void ReturnTable()
         {
+            using (var repository = new Repository.MasterRepositry.SalesmanRepository())
+                assignedStockOwners = repository.AssignedOwners();
             // Create DataTable for UltraGrid
             stockAdjustmentTable = new DataTable();
             stockAdjustmentTable.Columns.Add("NO", typeof(int));
@@ -1692,6 +1695,8 @@ ORDER BY d.SlNo;", (SqlConnection)repository.DataConnection))
                 newRow["New Balance"]    = newBalance;
                 newRow["Qty Difference"] = difference;
                 newRow["Status"]         = "No Change";
+                if (assignedStockOwners.TryGetValue(itemId, out int owner))
+                    newRow[SalesmanStockSource.Column] = owner;
                 stockAdjustmentTable.Rows.Add(newRow);
 
                 // Apply color formatting to the newly added grid row

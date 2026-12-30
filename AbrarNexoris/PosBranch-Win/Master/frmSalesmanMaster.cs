@@ -55,6 +55,10 @@ namespace PosBranch_Win.Master
         private readonly bool reportOnly;
         private readonly UltraTabControl tabs = new UltraTabControl { Dock = DockStyle.Fill };
         private readonly Dictionary<UltraGrid, FinancialReportGrid> gridThemes = new Dictionary<UltraGrid, FinancialReportGrid>();
+        private static readonly HashSet<string> HiddenGridKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "ActivityMovementId", "LineNo", "LineNumber", "SlNo", "FinYearId", "ItemId", "SalesmanId", "UserId"
+        };
         private readonly FlowLayoutPanel dashboard = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
         private readonly UltraGrid moving = Grid();
         private readonly UltraGrid dashboardDetailGrid = Grid();
@@ -152,7 +156,16 @@ namespace PosBranch_Win.Master
             AddTab(tabs, "Sales Return", returns);
             AddTab(tabs, "Adjustments", adjustments);
             AddTab(tabs, "Commission & Incentives", earnings);
-            AddTab(tabs, "Settlement", settlements);
+            var settlementPanel = new Panel { Dock = DockStyle.Fill };
+            settlementPanel.Controls.Add(GridPanel(settlements, "Settlement"));
+            if (!reportOnly)
+            {
+                var settlementActions = Flow();
+                settlementActions.Controls.Add(Button("Record Physical Count", RecordSettlementCount));
+                settlementActions.Controls.Add(Label("Pending counts use current assigned stock. Recorded counts retain their original system quantity."));
+                settlementPanel.Controls.Add(settlementActions);
+            }
+            AddTab(tabs, "Settlement", settlementPanel);
             if (!reportOnly)
             {
                 var rulePanel = new Panel { Dock = DockStyle.Fill };
@@ -363,7 +376,7 @@ namespace PosBranch_Win.Master
             footer.Appearance.BackColor = GridHeaderBlue;
             footer.Appearance.BorderColor = GridFooterBorder;
             var theme = new FinancialReportGrid(this, grid, footer, () => Text + "_" + key,
-                "StockValue", "AssignedQty", "SoldQty", "ReturnedQty", "AdjustmentQty", "AssignedStock",
+                "StockValue", "AssignedQty", "FirstAssignedQty", "SoldQty", "ReturnedQty", "AdjustmentQty", "AssignedStock",
                 "HeldQty", "AvailableQty", "StockIn", "StockOut", "SalesValue", "TaxAmt", "TotalSales", "ReturnValue", "NetSales", "NetQty", "CostValue", "Profit", "Commission", "Incentive");
             gridThemes.Add(grid, theme);
             theme.Initialize();
@@ -380,15 +393,24 @@ namespace PosBranch_Win.Master
                 {
                     string caption = System.Text.RegularExpressions.Regex.Replace(column.Key, "(?<=[a-z])(?=[A-Z])", " ");
                     if (column.Key == "TargetAchievement") caption = "Target Achievement %";
+                    if (HiddenGridKeys.Contains(column.Key))
+                    {
+                        column.Hidden = true;
+                        column.ExcludeFromColumnChooser = ExcludeFromColumnChooser.True;
+                        continue;
+                    }
+                    if (grid == adjustments && column.Key == "SalesmanName") caption = "Stock Source";
+                    if (column.Key == "FirstAssignedQty") caption = "First Assigned Qty";
+                    if (column.Key == "AssignedQty" && band.Columns.Exists("FirstAssignedQty")) caption = "Assigned Qty (Period)";
                     if (column.Key == "ActivityAction") caption = "Action";
-                    if (column.Key == "UserName") caption = "User";
+                    if (column.Key == "UserName") caption = "User Name";
                     if (column.Key == "CounterName") caption = "Counter";
                     if (column.Key == "TaxPercent") caption = "Tax %";
                     if (column.Key == "TaxAmt") caption = "Tax Amount";
                     if (column.Key == "TotalSales") caption = "Total Sales (Incl. Tax)";
                     if (grid == dashboardDetailGrid)
                     {
-                        if (column.Key == "ItemId" || column.Key == "FinYearId" || column.Key == "SourceType")
+                        if (column.Key == "SourceType")
                         {
                             column.Hidden = true;
                             column.ExcludeFromColumnChooser = ExcludeFromColumnChooser.True;
@@ -438,6 +460,17 @@ namespace PosBranch_Win.Master
                         }
                         else cell.Appearance.Reset();
                     }
+                };
+            if (grid == settlements)
+                grid.InitializeRow += (sender, args) =>
+                {
+                    if (!args.Row.Cells.Exists("Status")) return;
+                    var cell = args.Row.Cells["Status"];
+                    string status = Convert.ToString(cell.Value);
+                    cell.Appearance.BackColor = status == "Pending Count" ? Color.LemonChiffon :
+                        status == "Matched" ? Color.Honeydew : Color.MistyRose;
+                    cell.Appearance.ForeColor = status == "Matched" ? Color.DarkGreen :
+                        status == "Pending Count" ? Color.DarkBlue : Color.DarkRed;
                 };
             panel.Controls.Add(grid);
             panel.Controls.Add(footer);
@@ -954,9 +987,15 @@ namespace PosBranch_Win.Master
                 var tables = await Task.Run(() =>
                 {
                     using (var repository = new SalesmanRepository())
-                    using (DataSet data = repository.Report(id, start, end, itemFilter, includeHeldDetails: true))
+                    using (DataSet data = repository.Report(id, start, end, itemFilter, includeHeldDetails: true, includeAdjustmentDetails: true))
                     {
                         var stock = data.Tables[0].Copy();
+                        var firstAssigned = id > 0 ? repository.FirstAssignedQuantities(id) : new Dictionary<long, decimal>();
+                        var firstQty = stock.Columns.Add("FirstAssignedQty", typeof(decimal));
+                        firstQty.SetOrdinal(stock.Columns["AssignedQty"].Ordinal);
+                        foreach (DataRow row in stock.Rows)
+                            if (firstAssigned.TryGetValue(Convert.ToInt64(row["ItemId"]), out decimal qty))
+                                row[firstQty] = qty;
                         var assigned = stock.Clone();
                         foreach (DataRow row in stock.Rows)
                             if (reportOnly || id == 0 || itemFilter.HasValue || Convert.ToDecimal(row["AssignedStock"]) != 0 || Convert.ToDecimal(row["HeldQty"]) != 0)
@@ -970,8 +1009,8 @@ namespace PosBranch_Win.Master
                         return new[]
                         {
                             stock, assigned, data.Tables[1].Copy(), Filter(data.Tables[1], "SALE"),
-                            Filter(data.Tables[1], "RETURN"), Filter(data.Tables[1], "ADJUSTMENT"),
-                            data.Tables[2].Copy(), data.Tables[3].Copy(), data.Tables[4].Copy(),
+                            Filter(data.Tables[1], "RETURN"), Filter(data.Tables[6], "ADJUSTMENT"),
+                            data.Tables[2].Copy(), BuildSettlementRows(stock, data.Tables[3]), data.Tables[4].Copy(),
                             !reportOnly && id > 0 ? repository.Rules(id) : new DataTable(),
                             data.Tables[5].Copy(), BuildItemSalesDetails(data.Tables[1], false), BuildItemSalesDetails(data.Tables[1], true)
                         };
@@ -1027,11 +1066,12 @@ namespace PosBranch_Win.Master
 
         private void BindDashboard(DataTable stock, DataRow summary)
         {
+            itemStockTiles = Array.Empty<UltraLabel>();
             foreach (Control control in dashboard.Controls.Cast<Control>().ToArray()) control.Dispose();
             decimal Total(string column) => stock.AsEnumerable().Sum(row => row.IsNull(column) ? 0m : Convert.ToDecimal(row[column]));
             var currentAssignments = stock.AsEnumerable().Where(row =>
                 Convert.ToDecimal(row["AssignedStock"]) != 0 || Convert.ToDecimal(row["HeldQty"]) != 0).ToArray();
-            decimal currentAssignedQty = currentAssignments.Sum(row => Convert.ToDecimal(row["AssignedQty"]));
+            decimal currentAssignedQty = currentAssignments.Sum(row => row.Field<decimal?>("FirstAssignedQty") ?? 0m);
             void Tile(string caption, decimal value, Action openDetail)
             {
                 var button = new UltraButton
@@ -1044,14 +1084,15 @@ namespace PosBranch_Win.Master
                 dashboard.Controls.Add(button);
             }
             Tile("Assigned Stock Value", Total("StockValue"), () => HighlightMetric("Assigned Items", items, "StockValue"));
-            Tile("Assigned Quantity", currentAssignedQty, () => HighlightMetric("Assigned Items", items, "AssignedQty",
+            Tile("Assigned Quantity", currentAssignedQty, () => HighlightMetric("Assigned Items", items, "FirstAssignedQty",
                 row => Convert.ToDecimal(row.Cells["AssignedStock"].Value) != 0 || Convert.ToDecimal(row.Cells["HeldQty"].Value) != 0));
             Tile("Available Quantity", Total("AvailableQty"), () => HighlightMetric("Assigned Items", items, "AvailableQty"));
             Tile("Held Quantity", dashboardDetails[HeldDetails].AsEnumerable().Sum(row => row.Field<decimal>("HeldQty")),
                 () => ShowDashboardDetail(HeldDetails, "HeldQty"));
             Tile("Sold Quantity", dashboardDetails[SoldDetails].AsEnumerable().Sum(row => row.Field<decimal>("SoldQty")),
                 () => ShowDashboardDetail(SoldDetails, "SoldQty"));
-            Tile("Stock Adjustments", Total("AdjustmentQty"), () => HighlightMetric("Adjustments", adjustments, "AdjustmentQty"));
+            Tile("Stock Adjustments", Total("AdjustmentQty"), () => HighlightMetric("Adjustments", adjustments, "AdjustmentQty",
+                row => Convert.ToInt32(row.Cells["SalesmanId"].Value) == selectedId));
             Tile("Net Sales", Convert.ToDecimal(summary["NetSales"]), () => ShowDashboardDetail(NetSalesDetails, "NetSales"));
             Tile("Gross Profit", Convert.ToDecimal(summary["GrossProfit"]), () => HighlightMetric("Commission & Incentives", earnings, "GrossProfit"));
             Tile("Commission", Convert.ToDecimal(summary["Commission"]), () => HighlightMetric("Commission & Incentives", earnings, "Commission"));
@@ -1059,8 +1100,8 @@ namespace PosBranch_Win.Master
             if (Convert.ToDecimal(target.Value) > 0)
                 Tile("Target Achievement %", Convert.ToDecimal(summary["NetSales"]) * 100 / Convert.ToDecimal(target.Value),
                     () => HighlightMetric("Commission & Incentives", earnings, "TargetAchievement"));
-            itemStockTiles = new UltraLabel[3];
-            for (int index = 0; index < itemStockTiles.Length; index++)
+            var newItemStockTiles = new UltraLabel[3];
+            for (int index = 0; index < newItemStockTiles.Length; index++)
             {
                 var tile = new UltraLabel
                 {
@@ -1077,9 +1118,10 @@ namespace PosBranch_Win.Master
                 int tileIndex = index;
                 tile.Cursor = Cursors.Hand;
                 tile.Click += (sender, args) => Run(() => HighlightSelectedItemMetric(tileIndex));
-                itemStockTiles[index] = tile;
+                newItemStockTiles[index] = tile;
                 dashboard.Controls.Add(tile);
             }
+            itemStockTiles = newItemStockTiles;
             var movement = stock.Clone();
             foreach (DataRow row in currentAssignments.OrderByDescending(row => Convert.ToDecimal(row["SoldQty"])))
                 movement.ImportRow(row);
@@ -1109,7 +1151,7 @@ namespace PosBranch_Win.Master
                 ShowDashboardDetail(SoldDetails, "SoldQty", MatchItem);
                 return;
             }
-            string columnKey = tileIndex == 0 ? "AssignedQty" : tileIndex == 1 ? "SoldQty" : "AssignedStock";
+            string columnKey = tileIndex == 0 ? "FirstAssignedQty" : tileIndex == 1 ? "SoldQty" : "AssignedStock";
             if (items.Rows.Cast<UltraGridRow>().Any(candidate => candidate.IsDataRow && MatchItem(candidate)))
                 HighlightMetric("Assigned Items", items, columnKey, MatchItem);
             else
@@ -1243,11 +1285,13 @@ namespace PosBranch_Win.Master
         private void UpdateItemStockTiles(UltraGridRow row)
         {
             if (itemStockTiles.Length == 0 || itemStockTiles[0].IsDisposed) return;
-            bool show = row?.IsDataRow == true && !row.IsFilteredOut && row.Cells.Exists("AssignedQty");
+            bool show = row?.IsDataRow == true && !row.IsFilteredOut && row.Cells.Exists("FirstAssignedQty");
             if (show)
             {
                 string itemName = Convert.ToString(row.Cells["ItemName"].Value);
-                itemStockTiles[0].Text = $"{itemName}\nFirst stock (assigned)\n{row.Cells["AssignedQty"].Value:#,##0.####}";
+                object firstQty = row.Cells["FirstAssignedQty"].Value;
+                string firstText = firstQty == DBNull.Value || firstQty == null ? "Unrecorded" : $"{firstQty:#,##0.####}";
+                itemStockTiles[0].Text = $"{itemName}\nFirst stock (assigned)\n{firstText}";
                 itemStockTiles[1].Text = $"{itemName}\nSold stock\n{row.Cells["SoldQty"].Value:#,##0.####}";
                 itemStockTiles[2].Text = $"{itemName}\nBalance stock\n{row.Cells["AssignedStock"].Value:#,##0.####}";
             }
@@ -1432,6 +1476,88 @@ namespace PosBranch_Win.Master
                     repository.ChangeAssignedQuantities(selectedId, rows.Select(row => Convert.ToInt64(row.Cells["ItemId"].Value)),
                         0, false, "Removed from salesman allocation");
                 RefreshData();
+            });
+        }
+
+        private static DataTable BuildSettlementRows(DataTable stock, DataTable history)
+        {
+            var result = new DataTable();
+            result.Columns.Add("ItemId", typeof(long));
+            result.Columns.Add("ItemName", typeof(string));
+            result.Columns.Add("SystemQty", typeof(decimal));
+            result.Columns.Add("PhysicalQty", typeof(decimal));
+            result.Columns.Add("Difference", typeof(decimal));
+            result.Columns.Add("Status", typeof(string));
+            result.Columns.Add("CreatedOn", typeof(DateTime));
+            result.Columns.Add("UserName", typeof(string));
+            result.Columns.Add("Remarks", typeof(string));
+
+            var latest = history.AsEnumerable().GroupBy(row => Convert.ToInt64(row["ItemId"]))
+                .ToDictionary(group => group.Key, group => group.OrderByDescending(row => Convert.ToInt64(row["SettlementId"])).First());
+            foreach (DataRow item in stock.Select("AssignedStock > 0 OR HeldQty > 0", "ItemName"))
+            {
+                long id = Convert.ToInt64(item["ItemId"]);
+                decimal currentQty = Convert.ToDecimal(item["AssignedStock"]);
+                if (!latest.TryGetValue(id, out DataRow previous) || Convert.ToDecimal(previous["SystemQty"]) != currentQty)
+                    result.Rows.Add(id, item["ItemName"], currentQty, DBNull.Value, DBNull.Value, "Pending Count",
+                        DBNull.Value, DBNull.Value, DBNull.Value);
+            }
+
+            foreach (DataRow record in history.Select("", "SettlementId DESC"))
+            {
+                decimal systemQty = Convert.ToDecimal(record["SystemQty"]);
+                decimal physicalQty = Convert.ToDecimal(record["PhysicalQty"]);
+                decimal difference = physicalQty - systemQty;
+                string status = difference == 0 ? "Matched" : difference < 0 ? "Shortage" : "Excess";
+                result.Rows.Add(record["ItemId"], record["ItemName"], systemQty, physicalQty, difference, status,
+                    record["CreatedOn"], record["UserName"], record["Remarks"]);
+            }
+            return result;
+        }
+
+        private void RecordSettlementCount()
+        {
+            Run(() =>
+            {
+                if (selectedId <= 0 || settlements.ActiveRow?.IsDataRow != true)
+                    throw new InvalidOperationException("Select an item in Settlement first.");
+                long id = Convert.ToInt64(settlements.ActiveRow.Cells["ItemId"].Value);
+                var assigned = items.Rows.Cast<UltraGridRow>().FirstOrDefault(row => row.IsDataRow &&
+                    Convert.ToInt64(row.Cells["ItemId"].Value) == id);
+                if (assigned == null)
+                    throw new InvalidOperationException("Select an item with currently assigned stock.");
+                decimal systemQty = Convert.ToDecimal(assigned.Cells["AssignedStock"].Value);
+                string itemName = Convert.ToString(assigned.Cells["ItemName"].Value);
+                using (var dialog = new Form
+                {
+                    Text = "Record Physical Count - " + itemName, StartPosition = FormStartPosition.CenterParent,
+                    Size = new Size(470, 220), BackColor = FormBackColor, Font = Font, ShowInTaskbar = false,
+                    FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false
+                })
+                {
+                    var actual = Number(1000000000, 4, 145);
+                    actual.Value = systemQty;
+                    var notes = TextEditor(235);
+                    var fields = new FlowLayoutPanel
+                    {
+                        Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+                        Padding = new Padding(12), BackColor = FormBackColor
+                    };
+                    fields.Controls.Add(Label($"System Qty: {systemQty:0.####}"));
+                    fields.Controls.Add(Field("Physical Qty", actual));
+                    fields.Controls.Add(Field("Remarks", notes));
+                    var actions = Flow();
+                    actions.Dock = DockStyle.Bottom;
+                    actions.Controls.Add(Button("Save Count", () => dialog.DialogResult = DialogResult.OK));
+                    actions.Controls.Add(Button("Cancel", () => dialog.DialogResult = DialogResult.Cancel));
+                    dialog.Controls.Add(fields);
+                    dialog.Controls.Add(actions);
+                    dialog.Shown += (sender, args) => actual.Focus();
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    using (var repository = new SalesmanRepository())
+                        repository.Settle(selectedId, id, Convert.ToDecimal(actual.Value), notes.Text.Trim());
+                    RefreshData();
+                }
             });
         }
 

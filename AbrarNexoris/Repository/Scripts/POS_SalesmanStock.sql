@@ -311,7 +311,7 @@ GO
 IF OBJECT_ID(N'dbo.POS_SalesmanStockReport',N'P') IS NULL EXEC(N'CREATE PROCEDURE dbo.POS_SalesmanStockReport AS RETURN 0');
 GO
 ALTER PROCEDURE dbo.POS_SalesmanStockReport @CompanyId int,@BranchId int,@SalesmanId int,@FromDate date=NULL,@ToDate date=NULL,
-    @ItemId bigint=NULL,@IncludeHeldDetails bit=0
+    @ItemId bigint=NULL,@IncludeHeldDetails bit=0,@IncludeAdjustmentDetails bit=0
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -340,32 +340,43 @@ BEGIN
     WHERE ps.CompanyId=@CompanyId AND ps.BranchId=@BranchId AND (@ItemId IS NULL OR im.ItemId=@ItemId)
       AND (@SalesmanId=0 OR @ItemId IS NOT NULL OR b.ItemId IS NOT NULL)
     ORDER BY im.Description OPTION(RECOMPILE);
-    SELECT m.CreatedOn,m.SourceType,
+    SELECT m.MovementId AS ActivityMovementId,m.CreatedOn,m.SourceType,
       COALESCE(m.ActivityAction,CASE WHEN m.ReversesMovementId IS NOT NULL THEN N'Reversed'
           WHEN m.SourceType='TRANSFER' AND m.QtyDelta>0 THEN N'Stock In' WHEN m.SourceType='TRANSFER' THEN N'Stock Out'
           WHEN m.ReservedDelta>0 THEN N'Held' ELSE N'Recorded' END) ActivityAction,
       COALESCE(NULLIF(u.UserName,''),CONVERT(nvarchar(20),m.UserId),N'Unrecorded') UserName,
       COALESCE(NULLIF(c.CounterName,''),CONVERT(nvarchar(20),m.CounterId),N'Unrecorded') CounterName,
       m.DocumentId,m.[LineNo],m.FinYearId,m.ItemId,im.Description ItemName,
-      m.SalesmanId,sm.SalesmanName,CASE WHEN m.QtyDelta>0 THEN m.QtyDelta ELSE 0 END StockIn,
-      CASE WHEN m.QtyDelta<0 THEN -m.QtyDelta ELSE 0 END StockOut,m.ReservedDelta,m.BalanceAfter,
+      m.SalesmanId,CASE WHEN m.SalesmanId=0 THEN N'General Stock' ELSE sm.SalesmanName END SalesmanName,CASE WHEN m.QtyDelta>0 THEN m.QtyDelta ELSE 0 END StockIn,
+      CASE WHEN m.QtyDelta<0 THEN -m.QtyDelta ELSE 0 END StockOut,m.ReservedDelta,CASE WHEN m.SalesmanId=0 AND @SalesmanId>0 THEN NULL ELSE m.BalanceAfter END BalanceAfter,
       m.UnitCost,m.SalesValue,m.TaxPercent,m.TaxAmt,CASE WHEN LOWER(m.TaxType)='incl' THEN 'Inclusive' WHEN LOWER(m.TaxType)='excl' THEN 'Exclusive' ELSE m.TaxType END TaxType,
       CASE WHEN m.TaxAmt IS NOT NULL THEN m.SalesValue+m.TaxAmt+ISNULL(m.OtherTaxAmt,0) END TotalSales,
       m.CostValue,m.SalesValue-m.CostValue AS Profit,m.Commission,m.Incentive,m.Reason,m.UserId,m.CounterId,m.ReversesMovementId
+    INTO #ActivityRows
     FROM dbo.SalesmanStockMovement m LEFT JOIN dbo.ItemMaster im ON im.ItemId=m.ItemId
     LEFT JOIN dbo.SalesmanMaster sm ON sm.SalesmanId=m.SalesmanId
     LEFT JOIN dbo.Users u ON u.CompanyId=m.CompanyId AND u.UserId=m.UserId
     LEFT JOIN dbo.CounterMaster c ON c.CounterId=m.CounterId
-    WHERE m.CompanyId=@CompanyId AND m.BranchId=@BranchId AND (@SalesmanId=0 OR m.SalesmanId=@SalesmanId)
+    WHERE m.CompanyId=@CompanyId AND m.BranchId=@BranchId AND
+      (@SalesmanId=0 OR m.SalesmanId=@SalesmanId OR (@IncludeAdjustmentDetails=1 AND m.SalesmanId=0 AND m.SourceType='ADJUSTMENT'
+       AND @SalesmanId>0 AND EXISTS(SELECT 1 FROM dbo.SalesmanStockMovement prior
+           WHERE prior.CompanyId=m.CompanyId AND prior.BranchId=m.BranchId AND prior.SalesmanId=@SalesmanId
+             AND prior.ItemId=m.ItemId AND prior.MovementId<m.MovementId
+           GROUP BY prior.ItemId HAVING SUM(prior.QtyDelta)>0 OR SUM(prior.ReservedDelta)>0)))
       AND (@ItemId IS NULL OR m.ItemId=@ItemId) AND (@FromDate IS NULL OR m.CreatedOn>=@FromDate)
       AND (@ToDate IS NULL OR m.CreatedOn<DATEADD(day,1,@ToDate))
-    ORDER BY m.MovementId DESC OPTION(RECOMPILE);
+    OPTION(RECOMPILE);
+    SELECT * FROM #ActivityRows WHERE @SalesmanId=0 OR SalesmanId=@SalesmanId ORDER BY ActivityMovementId DESC;
     SELECT ISNULL(SUM(SalesValue),0) NetSales,ISNULL(SUM(CostValue),0) CostOfSales,
       ISNULL(SUM(SalesValue-CostValue),0) GrossProfit,ISNULL(SUM(Commission),0) Commission,
       ISNULL(SUM(Incentive),0) Incentive
     FROM dbo.SalesmanStockMovement WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND SalesmanId=@SalesmanId
       AND (@FromDate IS NULL OR CreatedOn>=@FromDate) AND (@ToDate IS NULL OR CreatedOn<DATEADD(day,1,@ToDate));
-    SELECT * FROM dbo.SalesmanSettlement WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND SalesmanId=@SalesmanId ORDER BY SettlementId DESC;
+    SELECT s.*,im.Description AS ItemName,COALESCE(NULLIF(u.UserName,''),N'Unrecorded') AS UserName
+    FROM dbo.SalesmanSettlement s
+    LEFT JOIN dbo.ItemMaster im ON im.ItemId=s.ItemId
+    LEFT JOIN dbo.Users u ON u.CompanyId=s.CompanyId AND u.UserId=s.UserId
+    WHERE s.CompanyId=@CompanyId AND s.BranchId=@BranchId AND s.SalesmanId=@SalesmanId ORDER BY s.SettlementId DESC;
     SELECT sm.SalesmanName,b.StockQty,b.ReservedQty,b.StockQty-b.ReservedQty AvailableQty
     FROM dbo.SalesmanStockBalance b JOIN dbo.SalesmanMaster sm ON sm.SalesmanId=b.SalesmanId
     WHERE b.CompanyId=@CompanyId AND b.BranchId=@BranchId AND b.ItemId=@ItemId AND b.SalesmanId>0
@@ -388,8 +399,15 @@ BEGIN
         WHERE l.CompanyId=@CompanyId AND l.BranchId=@BranchId AND l.SalesmanId=@SalesmanId
             AND l.SourceType='SALE' AND l.ReservedDelta>0 AND (@ItemId IS NULL OR l.ItemId=@ItemId)
         ORDER BY m.CreatedOn DESC,l.DocumentId,l.[LineNo];
+    IF @IncludeAdjustmentDetails=1
+        SELECT * FROM #ActivityRows WHERE SourceType='ADJUSTMENT' ORDER BY ActivityMovementId DESC;
 
 END;
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1 AND major_id=OBJECT_ID(N'dbo.POS_SalesmanStockReport')
+    AND minor_id=0 AND name=N'SettlementDisplayNames')
+    EXEC sys.sp_addextendedproperty @name=N'SettlementDisplayNames',@value=N'1',@level0type=N'SCHEMA',@level0name=N'dbo',
+        @level1type=N'PROCEDURE',@level1name=N'POS_SalesmanStockReport';
 GO
 IF OBJECT_ID(N'dbo.POS_SalesmanGroupItemReport',N'P') IS NULL EXEC(N'CREATE PROCEDURE dbo.POS_SalesmanGroupItemReport AS RETURN 0');
 GO
@@ -666,12 +684,15 @@ BEGIN
     ELSE IF @Delete=0 AND @SourceType='ADJUSTMENT'
     BEGIN
         INSERT @Desired
-        SELECT d.SlNo,COALESCE(s.SalesmanId,old.SalesmanId,0),d.ItemId,CONVERT(decimal(19,4),d.QtyDifference*CASE WHEN ISNULL(d.Packing,0)>0 THEN d.Packing ELSE 1 END),
+        SELECT d.SlNo,COALESCE(s.SalesmanId,old.SalesmanId,assigned.SalesmanId,0),d.ItemId,CONVERT(decimal(19,4),d.QtyDifference*CASE WHEN ISNULL(d.Packing,0)>0 THEN d.Packing ELSE 1 END),
           0,ISNULL(d.Cost,0),0,0,0,0,COALESCE(NULLIF(d.Reason,''),h.Comments,'Stock adjustment'),NULL,NULL,NULL,NULL
         FROM dbo.StockAdjustmentMaster h JOIN dbo.StockAdjustmentDetails d ON d.StockAdjustmentMasterId=h.Id
         LEFT JOIN @Selection s ON s.[LineNo]=d.SlNo
         LEFT JOIN dbo.SalesmanDocumentLine old ON old.CompanyId=@CompanyId AND old.BranchId=@BranchId AND old.FinYearId=@FinYearId
           AND old.SourceType='ADJUSTMENT' AND old.DocumentId=@DocumentId AND old.[LineNo]=d.SlNo AND old.ItemId=d.ItemId
+        OUTER APPLY(SELECT MIN(b.SalesmanId) SalesmanId FROM dbo.SalesmanStockBalance b
+          WHERE b.CompanyId=@CompanyId AND b.BranchId=@BranchId AND b.ItemId=d.ItemId AND b.SalesmanId>0
+            AND (b.StockQty>0 OR b.ReservedQty>0)) assigned
         WHERE h.CompanyId=@CompanyId AND h.BranchId=@BranchId AND h.FinYearId=@FinYearId AND h.Id=@DocumentId AND ISNULL(h.CancelFlag,0)=0;
     END;
     IF @Delete=0 AND @SourceType<>'SALE' AND EXISTS(SELECT 1 FROM @Selection s WHERE s.SalesmanId>0 AND NOT EXISTS(SELECT 1 FROM @Desired d WHERE d.[LineNo]=s.[LineNo]))

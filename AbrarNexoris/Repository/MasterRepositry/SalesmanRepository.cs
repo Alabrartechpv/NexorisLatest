@@ -32,7 +32,7 @@ namespace Repository.MasterRepositry
         {
             if (IsInstalled())
             {
-                using (var command = new SqlCommand("SELECT CASE WHEN COL_LENGTH(N'dbo.SalesmanMaster',N'CancelFlag') IS NOT NULL AND EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1 AND major_id=OBJECT_ID(N'dbo.SalesmanStockMovement') AND minor_id=0 AND name=N'IncentiveSalesValueBasis') AND OBJECT_ID(N'dbo.POS_SalesmanAssignmentItems',N'P') IS NOT NULL AND OBJECT_ID(N'dbo.POS_SalesmanSetAssignedQty',N'P') IS NOT NULL AND OBJECT_ID(N'dbo.POS_SalesmanGroupItemReport',N'P') IS NOT NULL AND EXISTS(SELECT 1 FROM sys.parameters WHERE object_id=OBJECT_ID(N'dbo.POS_SalesmanStockReport') AND name=N'@IncludeHeldDetails') AND COL_LENGTH(N'dbo.SalesmanStockMovement',N'TaxAmt') IS NOT NULL AND COL_LENGTH(N'dbo.SalesmanStockMovement',N'CounterId') IS NOT NULL AND EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1 AND major_id=OBJECT_ID(N'dbo.POS_SalesmanGroupItemReport') AND minor_id=0 AND name=N'PeriodActivityOnly') THEN 1 ELSE 0 END", Connection))
+                using (var command = new SqlCommand("SELECT CASE WHEN COL_LENGTH(N'dbo.SalesmanMaster',N'CancelFlag') IS NOT NULL AND EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1 AND major_id=OBJECT_ID(N'dbo.SalesmanStockMovement') AND minor_id=0 AND name=N'IncentiveSalesValueBasis') AND OBJECT_ID(N'dbo.POS_SalesmanAssignmentItems',N'P') IS NOT NULL AND OBJECT_ID(N'dbo.POS_SalesmanSetAssignedQty',N'P') IS NOT NULL AND OBJECT_ID(N'dbo.POS_SalesmanGroupItemReport',N'P') IS NOT NULL AND EXISTS(SELECT 1 FROM sys.parameters WHERE object_id=OBJECT_ID(N'dbo.POS_SalesmanStockReport') AND name=N'@IncludeHeldDetails') AND EXISTS(SELECT 1 FROM sys.parameters WHERE object_id=OBJECT_ID(N'dbo.POS_SalesmanStockReport') AND name=N'@IncludeAdjustmentDetails') AND EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1 AND major_id=OBJECT_ID(N'dbo.POS_SalesmanStockReport') AND minor_id=0 AND name=N'SettlementDisplayNames') AND COL_LENGTH(N'dbo.SalesmanStockMovement',N'TaxAmt') IS NOT NULL AND COL_LENGTH(N'dbo.SalesmanStockMovement',N'CounterId') IS NOT NULL AND EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=1 AND major_id=OBJECT_ID(N'dbo.POS_SalesmanGroupItemReport') AND minor_id=0 AND name=N'PeriodActivityOnly') THEN 1 ELSE 0 END", Connection))
                     if (Convert.ToInt32(command.ExecuteScalar()) == 1) return;
             }
             if (!SessionContext.IsAdmin)
@@ -126,7 +126,7 @@ WHERE CompanyId=@CompanyId AND ISNULL(IsDelete,0)=0 ORDER BY UserName;", Connect
             }
         }
 
-        public DataSet Report(int salesmanId, DateTime from, DateTime to, long? itemId = null, bool includeHeldDetails = false)
+        public DataSet Report(int salesmanId, DateTime from, DateTime to, long? itemId = null, bool includeHeldDetails = false, bool includeAdjustmentDetails = false)
         {
             using (var command = Command("dbo.POS_SalesmanStockReport"))
             using (var adapter = new SqlDataAdapter(command))
@@ -136,6 +136,7 @@ WHERE CompanyId=@CompanyId AND ISNULL(IsDelete,0)=0 ORDER BY UserName;", Connect
                 command.Parameters.AddWithValue("@ToDate", to.Date);
                 command.Parameters.AddWithValue("@ItemId", (object)itemId ?? DBNull.Value);
                 if (includeHeldDetails) command.Parameters.AddWithValue("@IncludeHeldDetails", true);
+                if (includeAdjustmentDetails) command.Parameters.AddWithValue("@IncludeAdjustmentDetails", true);
                 var result = new DataSet();
                 adapter.Fill(result);
                 return result;
