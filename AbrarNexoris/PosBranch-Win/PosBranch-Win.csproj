@@ -1621,6 +1621,13 @@
     <Compile Include="Utilities\FrmExcelImport.Designer.cs">
       <DependentUpon>FrmExcelImport.cs</DependentUpon>
     </Compile>
+    <Compile Include="Utilities\DailyOwnerDigestService.cs" />
+    <Compile Include="Reports\SalesReports\FrmDepartmentSalesReport.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Utilities\FrmDailyOwnerDigest.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Utilities\frmClosing.cs">
       <SubType>Form</SubType>
     </Compile>

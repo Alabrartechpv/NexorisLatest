@@ -168,6 +168,8 @@
     <Compile Include="SettingsRepo\POSSettingsRepository.cs" />
     <Compile Include="SettingsRepo\PurchasePrintBrandingRepository.cs" />
     <Compile Include="SettingsRepo\FinancialYearRepository.cs" />
+    <Compile Include="ReportRepository\DailyOwnerDigestRepository.cs" />
+    <Compile Include="ReportRepository\DepartmentSalesSummaryRepository.cs" />
     <Compile Include="SettingsRepo\ItemActivityLogRepository.cs" />
     <Compile Include="SettingsRepo\TransactionActivityLogRepository.cs" />
     <Compile Include="SettingsRepo\UserActivityLogRepository.cs" />
@@ -206,6 +208,7 @@
     <None Include="Scripts\POS_ActivityReportDetails.sql" />
     <None Include="Scripts\POS_DeletionAuditReport.sql" />
     <None Include="Scripts\POS_PurchaseInvoiceSupport.sql" />
+    <None Include="Scripts\POS_Report_Performance_Indexes.sql" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

@@ -633,10 +633,11 @@ namespace PosBranch_Win.Utilities
                     MessageBox.Show("Saved Successfully!", "Success",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
 
-                    // Auto-trigger Database Backup on Day End Closing
+                    // Auto-trigger Database Backup & Owner Daily Digest on Day End Closing
                     if (_model.ReportSelection == "Day End Closing")
                     {
                         TriggerDayEndBackup();
+                        TriggerDailyOwnerDigest(_model);
                     }
 
                     if (!string.Equals(_model.ReportSelection, "Mid Day Closing", StringComparison.OrdinalIgnoreCase))
@@ -912,6 +913,77 @@ namespace PosBranch_Win.Utilities
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"Error initiating auto database backup: {ex.Message}");
+            }
+        }
+        private void TriggerDailyOwnerDigest(ClosingModel closingModel)
+        {
+            try
+            {
+                var digestRepo = new Repository.ReportRepository.DailyOwnerDigestRepository();
+                var settings = digestRepo.LoadSettings(SessionContext.CompanyId, SessionContext.BranchId);
+
+                if (settings.AutoSendOnDayEnd && settings.IsEmailConfigured)
+                {
+                    var snapshot = new ClosingModel
+                    {
+                        CompanyId = closingModel.CompanyId,
+                        BranchId = closingModel.BranchId,
+                        FinYearId = closingModel.FinYearId,
+                        TransactionDate = closingModel.TransactionDate,
+                        ReportSelection = closingModel.ReportSelection,
+                        SystemExpectedCash = closingModel.SystemExpectedCash,
+                        PhysicalCashCounted = closingModel.PhysicalCashCounted,
+                        CashDifference = closingModel.CashDifference,
+                        TotalReturn = closingModel.TotalReturn
+                    };
+
+                    System.Threading.Tasks.Task.Run(async () =>
+                    {
+                        try
+                        {
+                            var repoBg = new Repository.ReportRepository.DailyOwnerDigestRepository();
+                            var digest = repoBg.GetDigest(
+                                snapshot.CompanyId,
+                                snapshot.BranchId,
+                                snapshot.FinYearId,
+                                snapshot.TransactionDate,
+                                settings.IncludeBlackItems,
+                                settings.LowStockThreshold,
+                                snapshot.ReportSelection);
+
+                            digest.HasClosingCashData = true;
+                            digest.ExpectedCash = snapshot.SystemExpectedCash;
+                            digest.CountedCash = snapshot.PhysicalCashCounted;
+                            digest.CashDifference = snapshot.CashDifference;
+                            digest.TotalReturns = snapshot.TotalReturn;
+
+                            await DailyOwnerDigestService.SendEmailAsync(digest, settings);
+                            System.Diagnostics.Debug.WriteLine("Owner Daily Digest emailed automatically.");
+                        }
+                        catch (Exception exBg)
+                        {
+                            System.Diagnostics.Debug.WriteLine($"Auto Owner Digest email failed: {exBg.Message}");
+                        }
+                    });
+                }
+
+                var openPreview = MessageBox.Show(
+                    "Would you like to open the Owner's Daily Closing Digest now to review or send via WhatsApp / Email?",
+                    "Owner Daily Closing Digest",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+
+                if (openPreview == DialogResult.Yes)
+                {
+                    using (var digestForm = new FrmDailyOwnerDigest(closingModel))
+                    {
+                        digestForm.ShowDialog(this);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Error opening Owner Daily Digest: {ex.Message}");
             }
         }
     }

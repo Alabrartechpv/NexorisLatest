@@ -1568,7 +1568,36 @@ namespace PosBranch_Win.Reports.PurchaseReports
             try
             {
                 int branchId = SessionContext.BranchId;
-                _loadedBills = _purchaseRepository.GetPurchaseBills(fromDate, toDate, branchId) ?? new List<PurchaseReportMaster>();
+                _detailsCache.Clear();
+
+                // Load master bills + all detail lines in ONE fast round-trip (eliminates N+1 per-bill SQL calls)
+                try
+                {
+                    var fastData = _purchaseRepository.GetPurchaseBillsWithDetails(fromDate, toDate, branchId);
+                    _loadedBills = fastData?.Masters ?? new List<PurchaseReportMaster>();
+
+                    if (fastData?.Details != null && fastData.Details.Count > 0)
+                    {
+                        foreach (var group in fastData.Details.GroupBy(d => d.PurchaseNo))
+                        {
+                            _detailsCache[group.Key] = group.ToList();
+                        }
+                    }
+
+                    // Ensure bills with no detail lines are cached as empty so GetDetailsForPurchase won't re-query SQL
+                    foreach (var bill in _loadedBills)
+                    {
+                        if (bill != null && bill.PurchaseNo > 0 && !_detailsCache.ContainsKey(bill.PurchaseNo))
+                        {
+                            _detailsCache[bill.PurchaseNo] = new List<PurchaseReportDetail>();
+                        }
+                    }
+                }
+                catch
+                {
+                    // Fallback to legacy master-only loader if POS_PurchaseDetailsReport_Fast is not yet deployed
+                    _loadedBills = _purchaseRepository.GetPurchaseBills(fromDate, toDate, branchId) ?? new List<PurchaseReportMaster>();
+                }
 
                 // Ensure any new years in database are available in ultraComboYear
                 if (_loadedBills.Count > 0)

@@ -328,7 +328,11 @@ BEGIN
             ISNULL(M.Paymode, '') AS Paymode,
             ISNULL(M.BilledBy, '') AS BilledBy
         FROM dbo.PMaster M WITH (NOLOCK)
-        INNER JOIN dbo.PDetails D WITH (NOLOCK) ON M.PurchaseNo = D.PurchaseNo
+        INNER JOIN dbo.PDetails D WITH (NOLOCK)
+            ON M.PurchaseNo = D.PurchaseNo
+           AND M.BranchId = D.BranchID
+           AND M.CompanyId = D.CompanyId
+           AND M.FinYearId = D.FinYearId
         OUTER APPLY (
             SELECT TOP 1 ps.BarCode
             FROM dbo.PriceSettings ps WITH (NOLOCK)
@@ -345,12 +349,12 @@ BEGIN
           AND (@CleanSearch IS NULL OR D.ItemName LIKE '%' + @CleanSearch + '%' OR PS.BarCode LIKE '%' + @CleanSearch + '%')
           AND (
                 @Mode = 'ALL'
-                OR (@Mode = 'DATE_RANGE' AND CAST(M.PurchaseDate AS DATE) >= @StartDate AND CAST(M.PurchaseDate AS DATE) <= @EndDate)
-                OR (@Mode = 'MONTH_WISE' AND (
-                    (@Year = 0 OR YEAR(M.PurchaseDate) = @Year) AND
-                    (@Month = 0 OR MONTH(M.PurchaseDate) = @Month)
-                ))
-                OR (@Mode = 'YEAR_WISE' AND (@Year = 0 OR YEAR(M.PurchaseDate) = @Year))
+                OR (@Mode = 'DATE_RANGE' AND @StartDate IS NOT NULL AND @EndDate IS NOT NULL
+                    AND M.PurchaseDate >= CAST(@StartDate AS DATETIME)
+                    AND M.PurchaseDate < DATEADD(DAY, 1, CAST(@EndDate AS DATETIME)))
+                OR (@Mode = 'MONTH_WISE' AND (@Year <= 0 OR (M.PurchaseDate >= DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, CASE WHEN @Month > 0 THEN @Month ELSE 1 END, 1)
+                    AND M.PurchaseDate < CASE WHEN @Month > 0 THEN DATEADD(MONTH, 1, DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, @Month, 1)) ELSE DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year + 1 ELSE 9999 END, 1, 1) END)))
+                OR (@Mode = 'YEAR_WISE' AND (@Year <= 0 OR (M.PurchaseDate >= DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, 1, 1) AND M.PurchaseDate < DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year + 1 ELSE 9999 END, 1, 1))))
               )
         ORDER BY M.PurchaseDate DESC, M.PurchaseNo DESC, D.SlNo ASC;
     END
@@ -382,7 +386,11 @@ BEGIN
             '' AS Paymode,
             '' AS BilledBy
         FROM dbo.PMaster M WITH (NOLOCK)
-        INNER JOIN dbo.PDetails D WITH (NOLOCK) ON M.PurchaseNo = D.PurchaseNo
+        INNER JOIN dbo.PDetails D WITH (NOLOCK)
+            ON M.PurchaseNo = D.PurchaseNo
+           AND M.BranchId = D.BranchID
+           AND M.CompanyId = D.CompanyId
+           AND M.FinYearId = D.FinYearId
         OUTER APPLY (
             SELECT TOP 1 ps.BarCode
             FROM dbo.PriceSettings ps WITH (NOLOCK)
@@ -399,12 +407,12 @@ BEGIN
           AND (@CleanSearch IS NULL OR D.ItemName LIKE '%' + @CleanSearch + '%' OR PS.BarCode LIKE '%' + @CleanSearch + '%')
           AND (
                 @Mode = 'ALL'
-                OR (@Mode = 'DATE_RANGE' AND CAST(M.PurchaseDate AS DATE) >= @StartDate AND CAST(M.PurchaseDate AS DATE) <= @EndDate)
-                OR (@Mode = 'MONTH_WISE' AND (
-                    (@Year = 0 OR YEAR(M.PurchaseDate) = @Year) AND
-                    (@Month = 0 OR MONTH(M.PurchaseDate) = @Month)
-                ))
-                OR (@Mode = 'YEAR_WISE' AND (@Year = 0 OR YEAR(M.PurchaseDate) = @Year))
+                OR (@Mode = 'DATE_RANGE' AND @StartDate IS NOT NULL AND @EndDate IS NOT NULL
+                    AND M.PurchaseDate >= CAST(@StartDate AS DATETIME)
+                    AND M.PurchaseDate < DATEADD(DAY, 1, CAST(@EndDate AS DATETIME)))
+                OR (@Mode = 'MONTH_WISE' AND (@Year <= 0 OR (M.PurchaseDate >= DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, CASE WHEN @Month > 0 THEN @Month ELSE 1 END, 1)
+                    AND M.PurchaseDate < CASE WHEN @Month > 0 THEN DATEADD(MONTH, 1, DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, @Month, 1)) ELSE DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year + 1 ELSE 9999 END, 1, 1) END)))
+                OR (@Mode = 'YEAR_WISE' AND (@Year <= 0 OR (M.PurchaseDate >= DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, 1, 1) AND M.PurchaseDate < DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year + 1 ELSE 9999 END, 1, 1))))
               )
         GROUP BY CAST(M.PurchaseDate AS DATE), D.ItemID, D.ItemName, D.Unit
         ORDER BY CAST(M.PurchaseDate AS DATE) DESC, D.ItemName ASC;
@@ -437,7 +445,11 @@ BEGIN
             '' AS Paymode,
             '' AS BilledBy
         FROM dbo.PMaster M WITH (NOLOCK)
-        INNER JOIN dbo.PDetails D WITH (NOLOCK) ON M.PurchaseNo = D.PurchaseNo
+        INNER JOIN dbo.PDetails D WITH (NOLOCK)
+            ON M.PurchaseNo = D.PurchaseNo
+           AND M.BranchId = D.BranchID
+           AND M.CompanyId = D.CompanyId
+           AND M.FinYearId = D.FinYearId
         OUTER APPLY (
             SELECT TOP 1 ps.BarCode
             FROM dbo.PriceSettings ps WITH (NOLOCK)
@@ -454,12 +466,12 @@ BEGIN
           AND (@CleanSearch IS NULL OR D.ItemName LIKE '%' + @CleanSearch + '%' OR PS.BarCode LIKE '%' + @CleanSearch + '%')
           AND (
                 @Mode = 'ALL'
-                OR (@Mode = 'DATE_RANGE' AND CAST(M.PurchaseDate AS DATE) >= @StartDate AND CAST(M.PurchaseDate AS DATE) <= @EndDate)
-                OR (@Mode = 'MONTH_WISE' AND (
-                    (@Year = 0 OR YEAR(M.PurchaseDate) = @Year) AND
-                    (@Month = 0 OR MONTH(M.PurchaseDate) = @Month)
-                ))
-                OR (@Mode = 'YEAR_WISE' AND (@Year = 0 OR YEAR(M.PurchaseDate) = @Year))
+                OR (@Mode = 'DATE_RANGE' AND @StartDate IS NOT NULL AND @EndDate IS NOT NULL
+                    AND M.PurchaseDate >= CAST(@StartDate AS DATETIME)
+                    AND M.PurchaseDate < DATEADD(DAY, 1, CAST(@EndDate AS DATETIME)))
+                OR (@Mode = 'MONTH_WISE' AND (@Year <= 0 OR (M.PurchaseDate >= DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, CASE WHEN @Month > 0 THEN @Month ELSE 1 END, 1)
+                    AND M.PurchaseDate < CASE WHEN @Month > 0 THEN DATEADD(MONTH, 1, DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, @Month, 1)) ELSE DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year + 1 ELSE 9999 END, 1, 1) END)))
+                OR (@Mode = 'YEAR_WISE' AND (@Year <= 0 OR (M.PurchaseDate >= DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, 1, 1) AND M.PurchaseDate < DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year + 1 ELSE 9999 END, 1, 1))))
               )
         GROUP BY D.ItemID, D.ItemName, D.Unit
         ORDER BY D.ItemName ASC;
@@ -646,8 +658,10 @@ BEGIN
 	Pm.PayedAmount as PayedAmount,
 	Pm.BilledBy as BilledBy 
 	from PMaster  as Pm
-	left join PDetails as Pd on(Pm.PurchaseNo=Pd.PurchaseNo)
-	where cast(pm.PurchaseDate as date) between cast(@Fromdate as date) and cast('' as date) and pm.CancelFlag=0
+	left join PDetails as Pd on(Pm.PurchaseNo=Pd.PurchaseNo AND Pm.BranchId=Pd.BranchID)
+	where pm.PurchaseDate >= CAST(@Fromdate AS DATETIME) AND pm.PurchaseDate < DATEADD(DAY, 1, CAST(@Todate AS DATETIME))
+	  AND (@BranchId IS NULL OR @BranchId <= 0 OR pm.BranchId = @BranchId)
+	  AND pm.CancelFlag=0
 	  AND (@IncludeBlack = 1 OR ISNULL(pd.IsBlackItem, 0) = 0)
 END
 END

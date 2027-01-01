@@ -38,6 +38,17 @@ BEGIN
 END
 GO
 
+IF OBJECT_ID(N'dbo.SDetails', 'U') IS NOT NULL
+   AND EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.SDetails') AND name = 'IsBlackItem')
+BEGIN
+    UPDATE sd
+    SET sd.IsBlackItem = ISNULL(im.IsBlackItem, 0)
+    FROM dbo.SDetails sd
+    INNER JOIN dbo.ItemMaster im ON im.ItemId = sd.ItemId
+    WHERE ISNULL(sd.IsBlackItem, 0) <> ISNULL(im.IsBlackItem, 0);
+END
+GO
+
 /* =========================================================================
    1. dbo._POS_ItemMaster
    ========================================================================= */
@@ -772,6 +783,9 @@ BEGIN
     
     ELSE IF(@_Operation = 'PAYMENT_SUMMARY')
     BEGIN
+        DECLARE @PayStart DATETIME = CAST(CAST(@FromDate AS DATE) AS DATETIME);
+        DECLARE @PayEnd   DATETIME = DATEADD(DAY, 1, CAST(CAST(@ToDate AS DATE) AS DATETIME));
+
         ;WITH BillNormalTotals AS (
             SELECT
                 sd.BillNo,
@@ -780,8 +794,20 @@ BEGIN
                 sd.FinYearId,
                 SUM(CASE WHEN ISNULL(sd.IsBlackItem, ISNULL(im.IsBlackItem, 0)) = 0 THEN ISNULL(sd.TotalAmount, 0) ELSE 0 END) AS NormalTotal,
                 SUM(ISNULL(sd.TotalAmount, 0)) AS AllTotal
-            FROM SDetails sd WITH (NOLOCK)
+            FROM SMaster sm WITH (NOLOCK)
+            INNER JOIN SDetails sd WITH (NOLOCK)
+                ON sm.BillNo = sd.BillNo
+               AND sm.CompanyId = sd.CompanyId
+               AND sm.BranchId = sd.BranchId
+               AND sm.FinYearId = sd.FinYearId
             LEFT JOIN ItemMaster im WITH (NOLOCK) ON sd.ItemId = im.ItemId
+            WHERE sm.CompanyId = @CompanyId
+              AND sm.FinYearId = @FinYearId
+              AND (@BranchId IS NULL OR @BranchId = 0 OR sm.BranchId = @BranchId)
+              AND sm.BillDate >= @PayStart
+              AND sm.BillDate < @PayEnd
+              AND ISNULL(sm.CancelFlag, 0) = 0
+              AND ISNULL(sm.Status, '') NOT IN ('Hold', 'HOLD')
             GROUP BY sd.BillNo, sd.CompanyId, sd.BranchId, sd.FinYearId
         )
         SELECT 
@@ -797,23 +823,12 @@ BEGIN
             COUNT(sp.SPaymentId) AS TransactionCount
         FROM SPaymentDetails sp WITH (NOLOCK)
         INNER JOIN PayMode pm WITH (NOLOCK) ON sp.PaymodeId = pm.PayModeID
-        INNER JOIN SMaster sm WITH (NOLOCK)
-            ON sp.BillNo = sm.BillNo 
-           AND sp.CompanyId = sm.CompanyId 
-           AND sp.BranchId = sm.BranchId
-           AND sp.FinYearId = sm.FinYearId
         INNER JOIN BillNormalTotals bn
-            ON bn.BillNo = sm.BillNo
-           AND bn.CompanyId = sm.CompanyId
-           AND bn.BranchId = sm.BranchId
-           AND bn.FinYearId = sm.FinYearId
-        WHERE sp.CompanyId = @CompanyId
-          AND sp.FinYearId = @FinYearId
-          AND (@BranchId IS NULL OR @BranchId = 0 OR sp.BranchId = @BranchId)
-          AND CAST(sm.BillDate AS DATE) BETWEEN CAST(@FromDate AS DATE) AND CAST(@ToDate AS DATE)
-          AND ISNULL(sm.CancelFlag, 0) = 0
-          AND ISNULL(sm.Status, '') NOT IN ('Hold', 'HOLD')
-          AND bn.NormalTotal > 0
+            ON bn.BillNo = sp.BillNo
+           AND bn.CompanyId = sp.CompanyId
+           AND bn.BranchId = sp.BranchId
+           AND bn.FinYearId = sp.FinYearId
+        WHERE bn.NormalTotal > 0
         GROUP BY pm.PayModeName
         ORDER BY TotalAmount DESC
     END
