@@ -83,7 +83,7 @@ IF OBJECT_ID('dbo.PReturnDetails', 'U') IS NOT NULL
 BEGIN
     CREATE NONCLUSTERED INDEX IX_PReturnDetails_Branch_PReturnNo
     ON dbo.PReturnDetails (BranchID, PReturnNo)
-    INCLUDE (SlNo, ItemID, ItemName, UnitId, Unit, Packing, Qty, Returned, Returnqty, Free, Cost, DisAmt, TaxPer, TaxAmt, Amount, TotalSP, Reason);
+    INCLUDE (SlNo, ItemID, ItemName, UnitId, Unit, Packing, Qty, Returned, Returnqty, Free, Cost, DisAmt, TaxPer, TaxAmt, TotalSP, Reason);
 END
 GO
 

@@ -79,6 +79,7 @@ namespace PosBranch_Win.Reports.SalesReports
         private string _selectedCategory = string.Empty;
         private Dictionary<string, ItemGroupCategoryInfo> _itemGroupCategoryCache;
         private Dictionary<string, ItemGroupCategoryInfo> _itemGroupCategoryByNameCache;
+        private bool _itemGroupCategoryCacheLoaded;
 
         private class ItemGroupCategoryInfo
         {
@@ -757,46 +758,56 @@ namespace PosBranch_Win.Reports.SalesReports
                 detailTable.Columns.Add("TotalAmount", typeof(decimal));
 
                 int serial = 1;
-                foreach (var b in finalBills)
+                masterTable.BeginLoadData();
+                detailTable.BeginLoadData();
+                try
                 {
-                    DataRow row = masterTable.NewRow();
-                    row["SlNo"] = serial++;
-                    row["BillNo"] = b.BillNo;
-                    row["BillDate"] = b.BillDate;
-                    row["CustomerName"] = b.CustomerName ?? "";
-                    row["PaymodeName"] = b.PaymodeName ?? "";
-                    row["SubTotal"] = Convert.ToDecimal(b.SubTotal);
-                    row["TaxAmt"] = Convert.ToDecimal(b.TaxAmt);
-                    row["NetAmount"] = Convert.ToDecimal(b.NetAmount);
-                    row["Profit"] = Convert.ToDecimal(b.Profit);
-                    masterTable.Rows.Add(row);
-
-                    // Attach pre-loaded detail items for this bill (0 extra DB calls!)
-                    List<SalesReportDetail> billDetails;
-                    if (detailsByBill.TryGetValue(b.BillNo, out billDetails) && billDetails.Count > 0)
+                    foreach (var b in finalBills)
                     {
-                        int detailSerial = 1;
-                        foreach (var d in billDetails)
+                        DataRow row = masterTable.NewRow();
+                        row["SlNo"] = serial++;
+                        row["BillNo"] = b.BillNo;
+                        row["BillDate"] = b.BillDate;
+                        row["CustomerName"] = b.CustomerName ?? "";
+                        row["PaymodeName"] = b.PaymodeName ?? "";
+                        row["SubTotal"] = Convert.ToDecimal(b.SubTotal);
+                        row["TaxAmt"] = Convert.ToDecimal(b.TaxAmt);
+                        row["NetAmount"] = Convert.ToDecimal(b.NetAmount);
+                        row["Profit"] = Convert.ToDecimal(b.Profit);
+                        masterTable.Rows.Add(row);
+
+                        // Attach pre-loaded detail items for this bill (0 extra DB calls!)
+                        List<SalesReportDetail> billDetails;
+                        if (detailsByBill.TryGetValue(b.BillNo, out billDetails) && billDetails.Count > 0)
                         {
-                            DataRow dRow = detailTable.NewRow();
-                            dRow["BillNo"] = b.BillNo;
-                            dRow["SlNo"] = detailSerial++;
-                            dRow["ItemName"] = d.ItemName ?? "";
-                            dRow["Barcode"] = d.Barcode ?? "";
-                            PopulateDetailRowGroupAndCategory(dRow, d);
-                            dRow["Unit"] = d.Unit ?? "";
-                            dRow["Packing"] = d.Packing ?? "";
-                            dRow["Qty"] = Convert.ToDecimal(d.Qty);
-                            dRow["UnitPrice"] = Convert.ToDecimal(d.UnitPrice);
-                            dRow["Amount"] = Convert.ToDecimal(d.Amount);
-                            dRow["MarginPer"] = Convert.ToDecimal(d.MarginPer);
-                            dRow["Profit"] = Convert.ToDecimal(d.Profit);
-                            dRow["TaxPer"] = Convert.ToDecimal(d.TaxPer);
-                            dRow["TaxAmt"] = Convert.ToDecimal(d.TaxAmt);
-                            dRow["TotalAmount"] = Convert.ToDecimal(d.TotalAmount);
-                            detailTable.Rows.Add(dRow);
+                            int detailSerial = 1;
+                            foreach (var d in billDetails)
+                            {
+                                DataRow dRow = detailTable.NewRow();
+                                dRow["BillNo"] = b.BillNo;
+                                dRow["SlNo"] = detailSerial++;
+                                dRow["ItemName"] = d.ItemName ?? "";
+                                dRow["Barcode"] = d.Barcode ?? "";
+                                PopulateDetailRowGroupAndCategory(dRow, d);
+                                dRow["Unit"] = d.Unit ?? "";
+                                dRow["Packing"] = d.Packing ?? "";
+                                dRow["Qty"] = Convert.ToDecimal(d.Qty);
+                                dRow["UnitPrice"] = Convert.ToDecimal(d.UnitPrice);
+                                dRow["Amount"] = Convert.ToDecimal(d.Amount);
+                                dRow["MarginPer"] = Convert.ToDecimal(d.MarginPer);
+                                dRow["Profit"] = Convert.ToDecimal(d.Profit);
+                                dRow["TaxPer"] = Convert.ToDecimal(d.TaxPer);
+                                dRow["TaxAmt"] = Convert.ToDecimal(d.TaxAmt);
+                                dRow["TotalAmount"] = Convert.ToDecimal(d.TotalAmount);
+                                detailTable.Rows.Add(dRow);
+                            }
                         }
                     }
+                }
+                finally
+                {
+                    detailTable.EndLoadData();
+                    masterTable.EndLoadData();
                 }
 
                 dsHierarchical.Tables.Add(masterTable);
@@ -1258,7 +1269,8 @@ namespace PosBranch_Win.Reports.SalesReports
 
         private void EnsureItemGroupCategoryCache()
         {
-            if (_itemGroupCategoryCache != null && _itemGroupCategoryCache.Count > 0) return;
+            if (_itemGroupCategoryCacheLoaded) return;
+            _itemGroupCategoryCacheLoaded = true;
             try
             {
                 if (_dropdowns == null) _dropdowns = new Dropdowns();
@@ -1607,7 +1619,7 @@ namespace PosBranch_Win.Reports.SalesReports
 
             if (!hasGroupFilter && !hasCategoryFilter)
             {
-                dsToBind = _fullDataSet.Copy();
+                dsToBind = _fullDataSet;
             }
             else
             {
@@ -1617,58 +1629,65 @@ namespace PosBranch_Win.Reports.SalesReports
                 DataTable filteredMaster = rawMaster.Clone();
                 DataTable filteredDetail = rawDetail.Clone();
 
-                var matchingDetailRows = rawDetail.AsEnumerable().Where(r =>
+                var detailsByBillNo = new Dictionary<int, List<DataRow>>();
+                foreach (DataRow r in rawDetail.Rows)
                 {
                     string g = r["Group"]?.ToString() ?? string.Empty;
                     string c = r["Category"]?.ToString() ?? string.Empty;
 
-                    bool matchG = !hasGroupFilter || string.Equals(g, groupFilter, StringComparison.OrdinalIgnoreCase);
-                    bool matchC = !hasCategoryFilter || string.Equals(c, categoryFilter, StringComparison.OrdinalIgnoreCase);
+                    if (hasGroupFilter && !string.Equals(g, groupFilter, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (hasCategoryFilter && !string.Equals(c, categoryFilter, StringComparison.OrdinalIgnoreCase)) continue;
 
-                    return matchG && matchC;
-                }).ToList();
-
-                HashSet<int> matchingBillNos = new HashSet<int>(matchingDetailRows.Select(r => Convert.ToInt32(r["BillNo"])));
-
-                int masterSerial = 1;
-                foreach (DataRow mRow in rawMaster.Rows)
-                {
-                    int billNo = Convert.ToInt32(mRow["BillNo"]);
-                    if (matchingBillNos.Contains(billNo))
+                    int bNo = Convert.ToInt32(r["BillNo"]);
+                    if (!detailsByBillNo.TryGetValue(bNo, out var list))
                     {
-                        DataRow newMRow = filteredMaster.NewRow();
-                        newMRow.ItemArray = mRow.ItemArray;
-                        newMRow["SlNo"] = masterSerial++;
+                        list = new List<DataRow>();
+                        detailsByBillNo[bNo] = list;
+                    }
+                    list.Add(r);
+                }
 
-                        var billDetails = matchingDetailRows.Where(d => Convert.ToInt32(d["BillNo"]) == billNo).ToList();
-                        if (billDetails.Count > 0)
+                filteredMaster.BeginLoadData();
+                filteredDetail.BeginLoadData();
+                try
+                {
+                    int masterSerial = 1;
+                    foreach (DataRow mRow in rawMaster.Rows)
+                    {
+                        int billNo = Convert.ToInt32(mRow["BillNo"]);
+                        if (detailsByBillNo.TryGetValue(billNo, out var billDetails) && billDetails.Count > 0)
                         {
-                            decimal subTotal = billDetails.Sum(d => Convert.ToDecimal(d["Amount"]));
-                            decimal taxAmt = billDetails.Sum(d => Convert.ToDecimal(d["TaxAmt"]));
-                            decimal netAmount = billDetails.Sum(d => Convert.ToDecimal(d["TotalAmount"]));
-                            decimal profit = billDetails.Sum(d => Convert.ToDecimal(d["Profit"]));
+                            DataRow newMRow = filteredMaster.NewRow();
+                            newMRow.ItemArray = mRow.ItemArray;
+                            newMRow["SlNo"] = masterSerial++;
+
+                            decimal subTotal = 0m, taxAmt = 0m, netAmount = 0m, profit = 0m;
+                            int dSerial = 1;
+                            foreach (var d in billDetails)
+                            {
+                                subTotal += Convert.ToDecimal(d["Amount"]);
+                                taxAmt += Convert.ToDecimal(d["TaxAmt"]);
+                                netAmount += Convert.ToDecimal(d["TotalAmount"]);
+                                profit += Convert.ToDecimal(d["Profit"]);
+
+                                DataRow newDRow = filteredDetail.NewRow();
+                                newDRow.ItemArray = d.ItemArray;
+                                newDRow["SlNo"] = dSerial++;
+                                filteredDetail.Rows.Add(newDRow);
+                            }
 
                             newMRow["SubTotal"] = subTotal;
                             newMRow["TaxAmt"] = taxAmt;
                             newMRow["NetAmount"] = netAmount;
                             newMRow["Profit"] = profit;
+                            filteredMaster.Rows.Add(newMRow);
                         }
-
-                        filteredMaster.Rows.Add(newMRow);
                     }
                 }
-
-                var groupedDetails = matchingDetailRows.GroupBy(r => Convert.ToInt32(r["BillNo"]));
-                foreach (var group in groupedDetails)
+                finally
                 {
-                    int dSerial = 1;
-                    foreach (var dRow in group)
-                    {
-                        DataRow newDRow = filteredDetail.NewRow();
-                        newDRow.ItemArray = dRow.ItemArray;
-                        newDRow["SlNo"] = dSerial++;
-                        filteredDetail.Rows.Add(newDRow);
-                    }
+                    filteredDetail.EndLoadData();
+                    filteredMaster.EndLoadData();
                 }
 
                 dsToBind = new DataSet("SalesMasterDetail");

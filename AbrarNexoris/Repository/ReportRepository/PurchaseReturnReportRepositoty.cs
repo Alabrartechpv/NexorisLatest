@@ -211,7 +211,7 @@ SELECT
     CAST(ISNULL(prd.Cost, 0) AS FLOAT) AS Cost,
     CAST(ISNULL(prd.TaxPer, 0) AS FLOAT) AS TaxPer,
     CAST(ISNULL(prd.TaxAmt, 0) AS FLOAT) AS TaxAmt,
-    CAST(ISNULL(prd.Amount, 0) AS FLOAT) AS Amount,
+    CAST(ISNULL(prd.TotalSP, ISNULL(prd.Qty, 0) * ISNULL(prd.Cost, 0)) AS FLOAT) AS Amount,
     ISNULL(prd.Reason, '') AS Reason
 FROM dbo.PReturnDetails prd WITH (NOLOCK)
 INNER JOIN #PReturnMasterFiltered m ON m.PReturnNo = prd.PReturnNo

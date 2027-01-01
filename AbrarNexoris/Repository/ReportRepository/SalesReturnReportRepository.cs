@@ -1,4 +1,4 @@
-﻿using ModelClass;
+using ModelClass;
 using ModelClass.Report;
 using System;
 using System.Collections.Generic;
