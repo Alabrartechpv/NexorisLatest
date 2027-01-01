@@ -982,15 +982,60 @@ namespace PosBranch_Win.Reports.PurchaseReports
                 dsHierarchical.Tables["PurchaseReturnDetail"].Clear();
                 dsHierarchical.Tables["PurchaseReturnMaster"].Clear();
 
-                // STEP 4: Load master data
-                LoadMasterData(fromDate, toDate);
-
-                // STEP 5: Load detail data
-                LoadAllDetailData(fromDate, toDate);
-
-                // STEP 6: Recreate relation
+                // STEP 4 & 5: Load master + all details in ONE fast query (eliminates N+1 loop)
+                var fastData = reportRepository.GetPurchaseReturnBillsWithDetails(fromDate, toDate, SessionContext.BranchId);
                 DataTable masterTable = dsHierarchical.Tables["PurchaseReturnMaster"];
                 DataTable detailTable = dsHierarchical.Tables["PurchaseReturnDetail"];
+
+                masterTable.BeginLoadData();
+                detailTable.BeginLoadData();
+                try
+                {
+                    var loadedReturnNos = new HashSet<int>();
+                    foreach (var returnRecord in fastData.Masters)
+                    {
+                        if (returnRecord.PReturnNo > 0)
+                        {
+                            DataRow row = masterTable.NewRow();
+                            row["PReturnNo"] = returnRecord.PReturnNo;
+                            row["PReturnDate"] = returnRecord.PReturnDate;
+                            row["InvoiceNo"] = returnRecord.InvoiceNo ?? "";
+                            row["InvoiceDate"] = returnRecord.InvoiceDate;
+                            row["VendorName"] = returnRecord.VendorName ?? "";
+                            row["Paymode"] = returnRecord.Paymode ?? "";
+                            row["SubTotal"] = returnRecord.SubTotal;
+                            row["GrandTotal"] = returnRecord.GrandTotal;
+                            masterTable.Rows.Add(row);
+                            loadedReturnNos.Add(returnRecord.PReturnNo);
+                        }
+                    }
+
+                    foreach (var detail in fastData.Details)
+                    {
+                        if (!loadedReturnNos.Contains(detail.PReturnNo)) continue;
+                        DataRow row = detailTable.NewRow();
+                        row["PReturnNo"] = detail.PReturnNo;
+                        row["SlNo"] = detail.SlNo;
+                        row["ItemName"] = detail.ItemName ?? "";
+                        PopulateDetailRowGroupAndCategory(row, detail.ItemName);
+                        row["Unit"] = detail.Unit ?? "";
+                        row["Packing"] = detail.Packing ?? "";
+                        row["Qty"] = detail.Qty;
+                        row["Cost"] = detail.Cost;
+                        row["TaxPer"] = detail.TaxPer;
+                        row["TaxAmt"] = detail.TaxAmt;
+                        row["Amount"] = detail.Amount;
+                        row["Reason"] = detail.Reason ?? "";
+                        detailTable.Rows.Add(row);
+                    }
+                }
+                finally
+                {
+                    detailTable.EndLoadData();
+                    masterTable.EndLoadData();
+                }
+
+                // STEP 6: Recreate relation
 
                 DataRelation relation = new DataRelation(
                     "MasterDetail",
@@ -1018,8 +1063,8 @@ namespace PosBranch_Win.Reports.PurchaseReports
 
                 UpdateGroupCategoryColumnVisibility();
 
-                // STEP 9: Force refresh
-                ultraGridMaster.DisplayLayout.PerformAutoResizeColumns(false, PerformAutoSizeType.AllRowsInBand);
+                // STEP 9: Force refresh (auto-size visible rows only for fast rendering)
+                ultraGridMaster.DisplayLayout.PerformAutoResizeColumns(false, PerformAutoSizeType.VisibleRows);
                 ultraGridMaster.Refresh();
                 Application.DoEvents();
 
@@ -1351,7 +1396,7 @@ namespace PosBranch_Win.Reports.PurchaseReports
 
         private void AutoSizeAllColumns()
         {
-            ultraGridMaster.DisplayLayout.PerformAutoResizeColumns(false, PerformAutoSizeType.AllRowsInBand);
+            ultraGridMaster.DisplayLayout.PerformAutoResizeColumns(false, PerformAutoSizeType.VisibleRows);
             UpdateFooterCellPositions();
         }
 
@@ -2087,8 +2132,8 @@ namespace PosBranch_Win.Reports.PurchaseReports
 
                 UpdateGroupCategoryColumnVisibility();
 
-                // Force complete grid refresh
-                ultraGridMaster.DisplayLayout.PerformAutoResizeColumns(false, PerformAutoSizeType.AllRowsInBand);
+                // Force complete grid refresh (auto-size visible rows only for fast rendering)
+                ultraGridMaster.DisplayLayout.PerformAutoResizeColumns(false, PerformAutoSizeType.VisibleRows);
                 ultraGridMaster.Refresh();
                 Application.DoEvents();
 
@@ -2133,36 +2178,62 @@ namespace PosBranch_Win.Reports.PurchaseReports
                 dsHierarchical.Tables["PurchaseReturnDetail"].Clear();
                 dsHierarchical.Tables["PurchaseReturnMaster"].Clear();
 
-                // Step 3: Load master data from database
+                // Step 3: Load master + details in ONE fast query (eliminates N+1 loop)
                 int branchId = SessionContext.BranchId;
-                List<PurchaseReturnReportMaster> masterData = reportRepository.GetPurchaseReturnRecords(fromDate, toDate, branchId);
+                var fastData = reportRepository.GetPurchaseReturnBillsWithDetails(fromDate, toDate, branchId);
 
                 // Step 4: Apply filters to master data BEFORE adding to DataTable
-                var filteredMasterData = ApplyMasterFilters(masterData);
+                var filteredMasterData = ApplyMasterFilters(fastData.Masters);
 
-                // Step 5: Add filtered master data to DataTable
+                // Step 5 & 6: Add filtered master and matching details
                 DataTable masterTable = dsHierarchical.Tables["PurchaseReturnMaster"];
-                foreach (var returnRecord in filteredMasterData)
+                DataTable detailTable = dsHierarchical.Tables["PurchaseReturnDetail"];
+                masterTable.BeginLoadData();
+                detailTable.BeginLoadData();
+                try
                 {
-                    if (returnRecord.PReturnNo > 0)
+                    var filteredReturnNos = new HashSet<int>();
+                    foreach (var returnRecord in filteredMasterData)
                     {
-                        DataRow row = masterTable.NewRow();
-                        row["PReturnNo"] = returnRecord.PReturnNo;
-                        row["PReturnDate"] = returnRecord.PReturnDate;
-                        row["InvoiceNo"] = returnRecord.InvoiceNo ?? "";
-                        row["InvoiceDate"] = returnRecord.InvoiceDate;
-                        row["VendorName"] = returnRecord.VendorName ?? "";
-                        row["Paymode"] = returnRecord.Paymode ?? "";
-                        row["SubTotal"] = returnRecord.SubTotal;
-                        row["GrandTotal"] = returnRecord.GrandTotal;
-                        masterTable.Rows.Add(row);
+                        if (returnRecord.PReturnNo > 0)
+                        {
+                            DataRow row = masterTable.NewRow();
+                            row["PReturnNo"] = returnRecord.PReturnNo;
+                            row["PReturnDate"] = returnRecord.PReturnDate;
+                            row["InvoiceNo"] = returnRecord.InvoiceNo ?? "";
+                            row["InvoiceDate"] = returnRecord.InvoiceDate;
+                            row["VendorName"] = returnRecord.VendorName ?? "";
+                            row["Paymode"] = returnRecord.Paymode ?? "";
+                            row["SubTotal"] = returnRecord.SubTotal;
+                            row["GrandTotal"] = returnRecord.GrandTotal;
+                            masterTable.Rows.Add(row);
+                            filteredReturnNos.Add(returnRecord.PReturnNo);
+                        }
+                    }
+
+                    foreach (var detail in fastData.Details)
+                    {
+                        if (!filteredReturnNos.Contains(detail.PReturnNo)) continue;
+                        DataRow row = detailTable.NewRow();
+                        row["PReturnNo"] = detail.PReturnNo;
+                        row["SlNo"] = detail.SlNo;
+                        row["ItemName"] = detail.ItemName ?? "";
+                        PopulateDetailRowGroupAndCategory(row, detail.ItemName);
+                        row["Unit"] = detail.Unit ?? "";
+                        row["Packing"] = detail.Packing ?? "";
+                        row["Qty"] = detail.Qty;
+                        row["Cost"] = detail.Cost;
+                        row["TaxPer"] = detail.TaxPer;
+                        row["TaxAmt"] = detail.TaxAmt;
+                        row["Amount"] = detail.Amount;
+                        row["Reason"] = detail.Reason ?? "";
+                        detailTable.Rows.Add(row);
                     }
                 }
-
-                // Step 6: Load details only for filtered returns
-                if (masterTable.Rows.Count > 0)
+                finally
                 {
-                    LoadDetailsForFilteredReturns();
+                    detailTable.EndLoadData();
+                    masterTable.EndLoadData();
                 }
 
                 // Step 7: Recreate the relation

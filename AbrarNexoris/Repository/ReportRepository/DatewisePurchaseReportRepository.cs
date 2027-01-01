@@ -60,18 +60,29 @@ BEGIN
 
     DECLARE @StartDate DATE = @FromDate;
     DECLARE @EndDate DATE = @ToDate;
+    DECLARE @RangeStart DATETIME = NULL;
+    DECLARE @RangeEnd DATETIME = NULL;
 
-    IF @Mode = ''MONTH_WISE''
+    IF @Mode = ''DATE_RANGE''
+    BEGIN
+        IF @StartDate IS NOT NULL SET @RangeStart = CAST(@StartDate AS DATETIME);
+        IF @EndDate IS NOT NULL SET @RangeEnd = DATEADD(DAY, 1, CAST(@EndDate AS DATETIME));
+    END
+    ELSE IF @Mode = ''MONTH_WISE''
     BEGIN
         IF @Year > 0 AND @Month > 0
         BEGIN
             SET @StartDate = DATEFROMPARTS(@Year, @Month, 1);
             SET @EndDate = EOMONTH(@StartDate);
+            SET @RangeStart = CAST(@StartDate AS DATETIME);
+            SET @RangeEnd = DATEADD(MONTH, 1, @RangeStart);
         END
         ELSE IF @Year > 0 AND (@Month = 0 OR @Month IS NULL)
         BEGIN
             SET @StartDate = DATEFROMPARTS(@Year, 1, 1);
             SET @EndDate = DATEFROMPARTS(@Year, 12, 31);
+            SET @RangeStart = CAST(@StartDate AS DATETIME);
+            SET @RangeEnd = DATEADD(YEAR, 1, @RangeStart);
         END
     END
     ELSE IF @Mode = ''YEAR_WISE''
@@ -80,6 +91,8 @@ BEGIN
         BEGIN
             SET @StartDate = DATEFROMPARTS(@Year, 1, 1);
             SET @EndDate = DATEFROMPARTS(@Year, 12, 31);
+            SET @RangeStart = CAST(@StartDate AS DATETIME);
+            SET @RangeEnd = DATEADD(YEAR, 1, @RangeStart);
         END
     END
 
@@ -122,21 +135,15 @@ BEGIN
         ) PS
         WHERE ISNULL(M.CancelFlag, 0) = 0
           AND (@IncludeBlack = 1 OR ISNULL(D.IsBlackItem, 0) = 0)
-          AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
-          AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
-          AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)
-          AND (@VendorLedgerId = 0 OR ISNULL(M.LedgerID, 0) = @VendorLedgerId)
+          AND (@CompanyId = 0 OR M.CompanyId = @CompanyId)
+          AND (@BranchId = 0 OR M.BranchId = @BranchId)
+          AND (@FinYearId = 0 OR M.FinYearId = @FinYearId)
+          AND (@VendorLedgerId = 0 OR M.LedgerID = @VendorLedgerId)
+          AND (@RangeStart IS NULL OR M.PurchaseDate >= @RangeStart)
+          AND (@RangeEnd IS NULL OR M.PurchaseDate < @RangeEnd)
           AND (@CleanSearch IS NULL OR D.ItemName LIKE ''%'' + @CleanSearch + ''%'' OR PS.BarCode LIKE ''%'' + @CleanSearch + ''%'')
-          AND (
-                @Mode = ''ALL''
-                OR (@Mode = ''DATE_RANGE'' AND @StartDate IS NOT NULL AND @EndDate IS NOT NULL
-                    AND M.PurchaseDate >= CAST(@StartDate AS DATETIME)
-                    AND M.PurchaseDate < DATEADD(DAY, 1, CAST(@EndDate AS DATETIME)))
-                OR (@Mode = ''MONTH_WISE'' AND (@Year <= 0 OR (M.PurchaseDate >= DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, CASE WHEN @Month > 0 THEN @Month ELSE 1 END, 1)
-                    AND M.PurchaseDate < CASE WHEN @Month > 0 THEN DATEADD(MONTH, 1, DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, @Month, 1)) ELSE DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year + 1 ELSE 9999 END, 1, 1) END)))
-                OR (@Mode = ''YEAR_WISE'' AND (@Year <= 0 OR (M.PurchaseDate >= DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, 1, 1) AND M.PurchaseDate < DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year + 1 ELSE 9999 END, 1, 1))))
-              )
-        ORDER BY M.PurchaseDate DESC, M.PurchaseNo DESC, D.SlNo ASC;
+        ORDER BY M.PurchaseDate DESC, M.PurchaseNo DESC, D.SlNo ASC
+        OPTION (RECOMPILE);
     END
     ELSE IF @View = ''DATE_ITEM_SUMMARY'' OR @View = ''DATE_MATRIX''
     BEGIN
@@ -180,22 +187,16 @@ BEGIN
         ) PS
         WHERE ISNULL(M.CancelFlag, 0) = 0
           AND (@IncludeBlack = 1 OR ISNULL(D.IsBlackItem, 0) = 0)
-          AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
-          AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
-          AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)
-          AND (@VendorLedgerId = 0 OR ISNULL(M.LedgerID, 0) = @VendorLedgerId)
+          AND (@CompanyId = 0 OR M.CompanyId = @CompanyId)
+          AND (@BranchId = 0 OR M.BranchId = @BranchId)
+          AND (@FinYearId = 0 OR M.FinYearId = @FinYearId)
+          AND (@VendorLedgerId = 0 OR M.LedgerID = @VendorLedgerId)
+          AND (@RangeStart IS NULL OR M.PurchaseDate >= @RangeStart)
+          AND (@RangeEnd IS NULL OR M.PurchaseDate < @RangeEnd)
           AND (@CleanSearch IS NULL OR D.ItemName LIKE ''%'' + @CleanSearch + ''%'' OR PS.BarCode LIKE ''%'' + @CleanSearch + ''%'')
-          AND (
-                @Mode = ''ALL''
-                OR (@Mode = ''DATE_RANGE'' AND @StartDate IS NOT NULL AND @EndDate IS NOT NULL
-                    AND M.PurchaseDate >= CAST(@StartDate AS DATETIME)
-                    AND M.PurchaseDate < DATEADD(DAY, 1, CAST(@EndDate AS DATETIME)))
-                OR (@Mode = ''MONTH_WISE'' AND (@Year <= 0 OR (M.PurchaseDate >= DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, CASE WHEN @Month > 0 THEN @Month ELSE 1 END, 1)
-                    AND M.PurchaseDate < CASE WHEN @Month > 0 THEN DATEADD(MONTH, 1, DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, @Month, 1)) ELSE DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year + 1 ELSE 9999 END, 1, 1) END)))
-                OR (@Mode = ''YEAR_WISE'' AND (@Year <= 0 OR (M.PurchaseDate >= DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, 1, 1) AND M.PurchaseDate < DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year + 1 ELSE 9999 END, 1, 1))))
-              )
         GROUP BY CAST(M.PurchaseDate AS DATE), D.ItemID, D.ItemName, D.Unit
-        ORDER BY CAST(M.PurchaseDate AS DATE) DESC, D.ItemName ASC;
+        ORDER BY CAST(M.PurchaseDate AS DATE) DESC, D.ItemName ASC
+        OPTION (RECOMPILE);
     END
     ELSE
     BEGIN
@@ -239,22 +240,16 @@ BEGIN
         ) PS
         WHERE ISNULL(M.CancelFlag, 0) = 0
           AND (@IncludeBlack = 1 OR ISNULL(D.IsBlackItem, 0) = 0)
-          AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
-          AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
-          AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)
-          AND (@VendorLedgerId = 0 OR ISNULL(M.LedgerID, 0) = @VendorLedgerId)
+          AND (@CompanyId = 0 OR M.CompanyId = @CompanyId)
+          AND (@BranchId = 0 OR M.BranchId = @BranchId)
+          AND (@FinYearId = 0 OR M.FinYearId = @FinYearId)
+          AND (@VendorLedgerId = 0 OR M.LedgerID = @VendorLedgerId)
+          AND (@RangeStart IS NULL OR M.PurchaseDate >= @RangeStart)
+          AND (@RangeEnd IS NULL OR M.PurchaseDate < @RangeEnd)
           AND (@CleanSearch IS NULL OR D.ItemName LIKE ''%'' + @CleanSearch + ''%'' OR PS.BarCode LIKE ''%'' + @CleanSearch + ''%'')
-          AND (
-                @Mode = ''ALL''
-                OR (@Mode = ''DATE_RANGE'' AND @StartDate IS NOT NULL AND @EndDate IS NOT NULL
-                    AND M.PurchaseDate >= CAST(@StartDate AS DATETIME)
-                    AND M.PurchaseDate < DATEADD(DAY, 1, CAST(@EndDate AS DATETIME)))
-                OR (@Mode = ''MONTH_WISE'' AND (@Year <= 0 OR (M.PurchaseDate >= DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, CASE WHEN @Month > 0 THEN @Month ELSE 1 END, 1)
-                    AND M.PurchaseDate < CASE WHEN @Month > 0 THEN DATEADD(MONTH, 1, DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, @Month, 1)) ELSE DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year + 1 ELSE 9999 END, 1, 1) END)))
-                OR (@Mode = ''YEAR_WISE'' AND (@Year <= 0 OR (M.PurchaseDate >= DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year ELSE 1900 END, 1, 1) AND M.PurchaseDate < DATEFROMPARTS(CASE WHEN @Year > 0 THEN @Year + 1 ELSE 9999 END, 1, 1))))
-              )
         GROUP BY D.ItemID, D.ItemName, D.Unit
-        ORDER BY D.ItemName ASC;
+        ORDER BY D.ItemName ASC
+        OPTION (RECOMPILE);
     END
 END
 ';

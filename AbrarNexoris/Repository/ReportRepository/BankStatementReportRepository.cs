@@ -57,7 +57,8 @@ BEGIN
     WHERE sp.CompanyId  = @CompanyId
       AND sp.BranchId   = @BranchId
       AND (@FinYearId <= 0 OR sp.FinYearId = @FinYearId OR @FinYearId IS NULL)
-      AND CAST(sm.BillDate AS DATE) BETWEEN CAST(@FromDate AS DATE) AND CAST(@ToDate AS DATE)
+      AND sm.BillDate >= CAST(@FromDate AS DATETIME)
+      AND sm.BillDate < DATEADD(DAY, 1, CAST(@ToDate AS DATETIME))
       AND ISNULL(sm.CancelFlag, 0) = 0
       AND ISNULL(sp.PaymodeId, 0) NOT IN (1, 2)
 
@@ -77,7 +78,8 @@ BEGIN
     WHERE p.CompanyId  = @CompanyId
       AND p.BranchId   = @BranchId
       AND (@FinYearId <= 0 OR p.FinYearId = @FinYearId OR @FinYearId IS NULL)
-      AND CAST(p.PurchaseDate AS DATE) BETWEEN CAST(@FromDate AS DATE) AND CAST(@ToDate AS DATE)
+      AND p.PurchaseDate >= CAST(@FromDate AS DATETIME)
+      AND p.PurchaseDate < DATEADD(DAY, 1, CAST(@ToDate AS DATETIME))
       AND ISNULL(p.CancelFlag, 0) = 0
       AND ISNULL(p.PaymodeID, 0) NOT IN (1, 2)
 
@@ -98,7 +100,8 @@ BEGIN
     LEFT JOIN PayMode pm ON vp.PaymentMethodLedgerId = pm.PayModeID
     WHERE vp.CompanyId  = @CompanyId
       AND vp.BranchId   = @BranchId
-      AND CAST(vp.VoucherDate AS DATE) BETWEEN CAST(@FromDate AS DATE) AND CAST(@ToDate AS DATE)
+      AND vp.VoucherDate >= CAST(@FromDate AS DATETIME)
+      AND vp.VoucherDate < DATEADD(DAY, 1, CAST(@ToDate AS DATETIME))
       AND ISNULL(vp.CancelFlag, 0) = 0
       AND ISNULL(vp.PaymentMethodLedgerId, 0) NOT IN (1, 2)
 
@@ -119,7 +122,8 @@ BEGIN
     LEFT JOIN PayMode pm ON cr.PaymentMethodLedgerId = pm.PayModeID
     WHERE cr.CompanyId  = @CompanyId
       AND cr.BranchId   = @BranchId
-      AND CAST(cr.VoucherDate AS DATE) BETWEEN CAST(@FromDate AS DATE) AND CAST(@ToDate AS DATE)
+      AND cr.VoucherDate >= CAST(@FromDate AS DATETIME)
+      AND cr.VoucherDate < DATEADD(DAY, 1, CAST(@ToDate AS DATETIME))
       AND ISNULL(cr.CancelFlag, 0) = 0
       AND ISNULL(cr.PaymentMethodLedgerId, 0) NOT IN (1, 2)
 
@@ -162,7 +166,8 @@ BEGIN
              OR ag.GroupUnder LIKE '%/25/%' 
              OR ag.GroupName LIKE '%Bank%'
       )
-      AND CAST(v.VoucherDate AS DATE) BETWEEN CAST(@FromDate AS DATE) AND CAST(@ToDate AS DATE)
+      AND v.VoucherDate >= CAST(@FromDate AS DATETIME)
+      AND v.VoucherDate < DATEADD(DAY, 1, CAST(@ToDate AS DATETIME))
       AND ISNULL(v.CancelFlag, 0) = 0
       AND ISNULL(v.Debit, 0) > 0
       AND v.VoucherType NOT IN ('Sales', 'CUSTRCPT', 'CustomerReceipt', 'ShiftClosing')
@@ -206,7 +211,8 @@ BEGIN
              OR ag.GroupUnder LIKE '%/25/%' 
              OR ag.GroupName LIKE '%Bank%'
       )
-      AND CAST(v.VoucherDate AS DATE) BETWEEN CAST(@FromDate AS DATE) AND CAST(@ToDate AS DATE)
+      AND v.VoucherDate >= CAST(@FromDate AS DATETIME)
+      AND v.VoucherDate < DATEADD(DAY, 1, CAST(@ToDate AS DATETIME))
       AND ISNULL(v.CancelFlag, 0) = 0
       AND ISNULL(v.Credit, 0) > 0
       AND v.VoucherType NOT IN ('Purchase', 'VENDPAY', 'VendorPayment', 'ShiftClosing')

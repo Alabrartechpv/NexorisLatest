@@ -59,18 +59,29 @@ BEGIN
 
     DECLARE @StartDate DATE = @FromDate;
     DECLARE @EndDate DATE = @ToDate;
+    DECLARE @RangeStart DATETIME = NULL;
+    DECLARE @RangeEnd DATETIME = NULL;
 
-    IF @Mode = ''MONTH_WISE''
+    IF @Mode = ''DATE_RANGE''
+    BEGIN
+        IF @StartDate IS NOT NULL SET @RangeStart = CAST(@StartDate AS DATETIME);
+        IF @EndDate IS NOT NULL SET @RangeEnd = DATEADD(DAY, 1, CAST(@EndDate AS DATETIME));
+    END
+    ELSE IF @Mode = ''MONTH_WISE''
     BEGIN
         IF @Year > 0 AND @Month > 0
         BEGIN
             SET @StartDate = DATEFROMPARTS(@Year, @Month, 1);
             SET @EndDate = EOMONTH(@StartDate);
+            SET @RangeStart = CAST(@StartDate AS DATETIME);
+            SET @RangeEnd = DATEADD(MONTH, 1, @RangeStart);
         END
         ELSE IF @Year > 0 AND (@Month = 0 OR @Month IS NULL)
         BEGIN
             SET @StartDate = DATEFROMPARTS(@Year, 1, 1);
             SET @EndDate = DATEFROMPARTS(@Year, 12, 31);
+            SET @RangeStart = CAST(@StartDate AS DATETIME);
+            SET @RangeEnd = DATEADD(YEAR, 1, @RangeStart);
         END
     END
     ELSE IF @Mode = ''YEAR_WISE''
@@ -79,6 +90,8 @@ BEGIN
         BEGIN
             SET @StartDate = DATEFROMPARTS(@Year, 1, 1);
             SET @EndDate = DATEFROMPARTS(@Year, 12, 31);
+            SET @RangeStart = CAST(@StartDate AS DATETIME);
+            SET @RangeEnd = DATEADD(YEAR, 1, @RangeStart);
         END
     END
 
@@ -138,10 +151,12 @@ BEGIN
             ORDER BY CASE WHEN ps.UnitId = PRD.UnitId THEN 0 WHEN ps.IsBaseUnit = ''Y'' THEN 1 ELSE 2 END
         ) PS
         WHERE ISNULL(PRM.CancelFlag, 0) = 0
-          AND (@CompanyId = 0 OR ISNULL(PRM.CompanyId, 0) = @CompanyId)
-          AND (@BranchId = 0 OR ISNULL(PRM.BranchId, 0) = @BranchId)
-          AND (@FinYearId = 0 OR ISNULL(PRM.FinYearId, 0) = @FinYearId)
-          AND (@VendorLedgerId = 0 OR ISNULL(PRM.LedgerID, 0) = @VendorLedgerId)
+          AND (@CompanyId = 0 OR PRM.CompanyId = @CompanyId)
+          AND (@BranchId = 0 OR PRM.BranchId = @BranchId)
+          AND (@FinYearId = 0 OR PRM.FinYearId = @FinYearId)
+          AND (@VendorLedgerId = 0 OR PRM.LedgerID = @VendorLedgerId)
+          AND (@RangeStart IS NULL OR PRM.PReturnDate >= @RangeStart)
+          AND (@RangeEnd IS NULL OR PRM.PReturnDate < @RangeEnd)
           AND (
                 @CleanSearch IS NULL 
                 OR PRD.ItemName LIKE ''%'' + @CleanSearch + ''%'' 
@@ -149,16 +164,8 @@ BEGIN
                 OR PRM.InvoiceNo LIKE ''%'' + @CleanSearch + ''%''
                 OR CAST(PRM.PReturnNo AS VARCHAR(50)) LIKE ''%'' + @CleanSearch + ''%''
               )
-          AND (
-                @Mode = ''ALL''
-                OR (@Mode = ''DATE_RANGE'' AND CAST(PRM.PReturnDate AS DATE) >= @StartDate AND CAST(PRM.PReturnDate AS DATE) <= @EndDate)
-                OR (@Mode = ''MONTH_WISE'' AND (
-                    (@Year = 0 OR YEAR(PRM.PReturnDate) = @Year) AND
-                    (@Month = 0 OR MONTH(PRM.PReturnDate) = @Month)
-                ))
-                OR (@Mode = ''YEAR_WISE'' AND (@Year = 0 OR YEAR(PRM.PReturnDate) = @Year))
-              )
-        ORDER BY PRM.PReturnDate DESC, PRM.PReturnNo DESC, PRD.SlNo ASC;
+        ORDER BY PRM.PReturnDate DESC, PRM.PReturnNo DESC, PRD.SlNo ASC
+        OPTION (RECOMPILE);
     END
     ELSE IF @View = ''DATE_ITEM_SUMMARY'' OR @View = ''DATE_MATRIX''
     BEGIN
@@ -202,24 +209,17 @@ BEGIN
             ORDER BY CASE WHEN ps.UnitId = PRD.UnitId THEN 0 WHEN ps.IsBaseUnit = ''Y'' THEN 1 ELSE 2 END
         ) PS
         WHERE ISNULL(PRM.CancelFlag, 0) = 0
-          AND (@CompanyId = 0 OR ISNULL(PRM.CompanyId, 0) = @CompanyId)
-          AND (@BranchId = 0 OR ISNULL(PRM.BranchId, 0) = @BranchId)
-          AND (@FinYearId = 0 OR ISNULL(PRM.FinYearId, 0) = @FinYearId)
-          AND (@VendorLedgerId = 0 OR ISNULL(PRM.LedgerID, 0) = @VendorLedgerId)
+          AND (@CompanyId = 0 OR PRM.CompanyId = @CompanyId)
+          AND (@BranchId = 0 OR PRM.BranchId = @BranchId)
+          AND (@FinYearId = 0 OR PRM.FinYearId = @FinYearId)
+          AND (@VendorLedgerId = 0 OR PRM.LedgerID = @VendorLedgerId)
+          AND (@RangeStart IS NULL OR PRM.PReturnDate >= @RangeStart)
+          AND (@RangeEnd IS NULL OR PRM.PReturnDate < @RangeEnd)
           AND (
                 @CleanSearch IS NULL 
                 OR PRD.ItemName LIKE ''%'' + @CleanSearch + ''%'' 
                 OR PS.BarCode LIKE ''%'' + @CleanSearch + ''%'' 
                 OR PRM.InvoiceNo LIKE ''%'' + @CleanSearch + ''%''
-              )
-          AND (
-                @Mode = ''ALL''
-                OR (@Mode = ''DATE_RANGE'' AND CAST(PRM.PReturnDate AS DATE) >= @StartDate AND CAST(PRM.PReturnDate AS DATE) <= @EndDate)
-                OR (@Mode = ''MONTH_WISE'' AND (
-                    (@Year = 0 OR YEAR(PRM.PReturnDate) = @Year) AND
-                    (@Month = 0 OR MONTH(PRM.PReturnDate) = @Month)
-                ))
-                OR (@Mode = ''YEAR_WISE'' AND (@Year = 0 OR YEAR(PRM.PReturnDate) = @Year))
               )
         GROUP BY 
             CAST(PRM.PReturnDate AS DATE),
@@ -227,7 +227,8 @@ BEGIN
             ISNULL(PS.BarCode, ISNULL(IM.Barcode, '''')),
             PRD.ItemName,
             PRD.Unit
-        ORDER BY ReturnDate DESC, NetAmount DESC;
+        ORDER BY ReturnDate DESC, NetAmount DESC
+        OPTION (RECOMPILE);
     END
     ELSE IF @View = ''ITEM_SUMMARY''
     BEGIN
@@ -270,31 +271,25 @@ BEGIN
             ORDER BY CASE WHEN ps.UnitId = PRD.UnitId THEN 0 WHEN ps.IsBaseUnit = ''Y'' THEN 1 ELSE 2 END
         ) PS
         WHERE ISNULL(PRM.CancelFlag, 0) = 0
-          AND (@CompanyId = 0 OR ISNULL(PRM.CompanyId, 0) = @CompanyId)
-          AND (@BranchId = 0 OR ISNULL(PRM.BranchId, 0) = @BranchId)
-          AND (@FinYearId = 0 OR ISNULL(PRM.FinYearId, 0) = @FinYearId)
-          AND (@VendorLedgerId = 0 OR ISNULL(PRM.LedgerID, 0) = @VendorLedgerId)
+          AND (@CompanyId = 0 OR PRM.CompanyId = @CompanyId)
+          AND (@BranchId = 0 OR PRM.BranchId = @BranchId)
+          AND (@FinYearId = 0 OR PRM.FinYearId = @FinYearId)
+          AND (@VendorLedgerId = 0 OR PRM.LedgerID = @VendorLedgerId)
+          AND (@RangeStart IS NULL OR PRM.PReturnDate >= @RangeStart)
+          AND (@RangeEnd IS NULL OR PRM.PReturnDate < @RangeEnd)
           AND (
                 @CleanSearch IS NULL 
                 OR PRD.ItemName LIKE ''%'' + @CleanSearch + ''%'' 
                 OR PS.BarCode LIKE ''%'' + @CleanSearch + ''%'' 
                 OR PRM.InvoiceNo LIKE ''%'' + @CleanSearch + ''%''
               )
-          AND (
-                @Mode = ''ALL''
-                OR (@Mode = ''DATE_RANGE'' AND CAST(PRM.PReturnDate AS DATE) >= @StartDate AND CAST(PRM.PReturnDate AS DATE) <= @EndDate)
-                OR (@Mode = ''MONTH_WISE'' AND (
-                    (@Year = 0 OR YEAR(PRM.PReturnDate) = @Year) AND
-                    (@Month = 0 OR MONTH(PRM.PReturnDate) = @Month)
-                ))
-                OR (@Mode = ''YEAR_WISE'' AND (@Year = 0 OR YEAR(PRM.PReturnDate) = @Year))
-              )
         GROUP BY 
             PRD.ItemID,
             ISNULL(PS.BarCode, ISNULL(IM.Barcode, '''')),
             PRD.ItemName,
             PRD.Unit
-        ORDER BY NetAmount DESC;
+        ORDER BY NetAmount DESC
+        OPTION (RECOMPILE);
     END
     ELSE IF @View = ''VENDOR_SUMMARY''
     BEGIN
@@ -328,28 +323,22 @@ BEGIN
            AND PRM.BranchId = PRD.BranchID
         LEFT JOIN dbo.LedgerMaster LM WITH (NOLOCK) ON LM.LedgerID = PRM.LedgerID
         WHERE ISNULL(PRM.CancelFlag, 0) = 0
-          AND (@CompanyId = 0 OR ISNULL(PRM.CompanyId, 0) = @CompanyId)
-          AND (@BranchId = 0 OR ISNULL(PRM.BranchId, 0) = @BranchId)
-          AND (@FinYearId = 0 OR ISNULL(PRM.FinYearId, 0) = @FinYearId)
-          AND (@VendorLedgerId = 0 OR ISNULL(PRM.LedgerID, 0) = @VendorLedgerId)
+          AND (@CompanyId = 0 OR PRM.CompanyId = @CompanyId)
+          AND (@BranchId = 0 OR PRM.BranchId = @BranchId)
+          AND (@FinYearId = 0 OR PRM.FinYearId = @FinYearId)
+          AND (@VendorLedgerId = 0 OR PRM.LedgerID = @VendorLedgerId)
+          AND (@RangeStart IS NULL OR PRM.PReturnDate >= @RangeStart)
+          AND (@RangeEnd IS NULL OR PRM.PReturnDate < @RangeEnd)
           AND (
                 @CleanSearch IS NULL 
                 OR PRD.ItemName LIKE ''%'' + @CleanSearch + ''%'' 
                 OR PRM.InvoiceNo LIKE ''%'' + @CleanSearch + ''%''
               )
-          AND (
-                @Mode = ''ALL''
-                OR (@Mode = ''DATE_RANGE'' AND CAST(PRM.PReturnDate AS DATE) >= @StartDate AND CAST(PRM.PReturnDate AS DATE) <= @EndDate)
-                OR (@Mode = ''MONTH_WISE'' AND (
-                    (@Year = 0 OR YEAR(PRM.PReturnDate) = @Year) AND
-                    (@Month = 0 OR MONTH(PRM.PReturnDate) = @Month)
-                ))
-                OR (@Mode = ''YEAR_WISE'' AND (@Year = 0 OR YEAR(PRM.PReturnDate) = @Year))
-              )
         GROUP BY 
             ISNULL(PRM.LedgerID, 0),
             ISNULL(NULLIF(LM.LedgerName, ''''), ISNULL(NULLIF(PRM.VendorName, ''''), ''Unknown Vendor''))
-        ORDER BY NetAmount DESC;
+        ORDER BY NetAmount DESC
+        OPTION (RECOMPILE);
     END
 END
 ';

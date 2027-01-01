@@ -67,18 +67,29 @@ BEGIN
 
     DECLARE @StartDate DATE = @FromDate;
     DECLARE @EndDate DATE = @ToDate;
+    DECLARE @RangeStart DATETIME = NULL;
+    DECLARE @RangeEnd DATETIME = NULL;
 
-    IF @Mode = ''MONTH_WISE''
+    IF @Mode = ''DATE_RANGE''
+    BEGIN
+        IF @StartDate IS NOT NULL SET @RangeStart = CAST(@StartDate AS DATETIME);
+        IF @EndDate IS NOT NULL SET @RangeEnd = DATEADD(DAY, 1, CAST(@EndDate AS DATETIME));
+    END
+    ELSE IF @Mode = ''MONTH_WISE''
     BEGIN
         IF @Year > 0 AND @Month > 0
         BEGIN
             SET @StartDate = DATEFROMPARTS(@Year, @Month, 1);
             SET @EndDate = EOMONTH(@StartDate);
+            SET @RangeStart = CAST(@StartDate AS DATETIME);
+            SET @RangeEnd = DATEADD(MONTH, 1, @RangeStart);
         END
         ELSE IF @Year > 0 AND (@Month = 0 OR @Month IS NULL)
         BEGIN
             SET @StartDate = DATEFROMPARTS(@Year, 1, 1);
             SET @EndDate = DATEFROMPARTS(@Year, 12, 31);
+            SET @RangeStart = CAST(@StartDate AS DATETIME);
+            SET @RangeEnd = DATEADD(YEAR, 1, @RangeStart);
         END
     END
     ELSE IF @Mode = ''YEAR_WISE''
@@ -87,6 +98,8 @@ BEGIN
         BEGIN
             SET @StartDate = DATEFROMPARTS(@Year, 1, 1);
             SET @EndDate = DATEFROMPARTS(@Year, 12, 31);
+            SET @RangeStart = CAST(@StartDate AS DATETIME);
+            SET @RangeEnd = DATEADD(YEAR, 1, @RangeStart);
         END
     END
 
@@ -115,7 +128,11 @@ BEGIN
             ISNULL(M.PaymodeName, '''') AS Paymode,
             ISNULL(CAST(M.UserId AS NVARCHAR(50)), '''') AS BilledBy
         FROM dbo.SMaster M WITH (NOLOCK)
-        INNER JOIN dbo.SDetails D WITH (NOLOCK) ON M.BillNo = D.BillNo
+        INNER JOIN dbo.SDetails D WITH (NOLOCK)
+            ON M.BillNo = D.BillNo
+           AND M.BranchId = D.BranchId
+           AND M.CompanyId = D.CompanyId
+           AND M.FinYearId = D.FinYearId
         LEFT JOIN dbo.ItemMaster IM WITH (NOLOCK) ON D.ItemId = IM.ItemId
         OUTER APPLY (
             SELECT TOP 1 ps.BarCode
@@ -126,21 +143,15 @@ BEGIN
         ) PS
         WHERE ISNULL(M.CancelFlag, 0) = 0
           AND ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0
-          AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
-          AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
-          AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)
-          AND (@CustomerLedgerId = 0 OR ISNULL(M.LedgerID, 0) = @CustomerLedgerId)
+          AND (@CompanyId = 0 OR M.CompanyId = @CompanyId)
+          AND (@BranchId = 0 OR M.BranchId = @BranchId)
+          AND (@FinYearId = 0 OR M.FinYearId = @FinYearId)
+          AND (@CustomerLedgerId = 0 OR M.LedgerID = @CustomerLedgerId)
+          AND (@RangeStart IS NULL OR M.BillDate >= @RangeStart)
+          AND (@RangeEnd IS NULL OR M.BillDate < @RangeEnd)
           AND (@CleanSearch IS NULL OR D.ItemName LIKE ''%'' + @CleanSearch + ''%'' OR D.Barcode LIKE ''%'' + @CleanSearch + ''%'' OR PS.BarCode LIKE ''%'' + @CleanSearch + ''%'')
-          AND (
-                @Mode = ''ALL''
-                OR (@Mode = ''DATE_RANGE'' AND CAST(M.BillDate AS DATE) >= @StartDate AND CAST(M.BillDate AS DATE) <= @EndDate)
-                OR (@Mode = ''MONTH_WISE'' AND (
-                    (@Year = 0 OR YEAR(M.BillDate) = @Year) AND
-                    (@Month = 0 OR MONTH(M.BillDate) = @Month)
-                ))
-                OR (@Mode = ''YEAR_WISE'' AND (@Year = 0 OR YEAR(M.BillDate) = @Year))
-              )
-        ORDER BY M.BillDate DESC, M.BillNo DESC, D.SlNO ASC;
+        ORDER BY M.BillDate DESC, M.BillNo DESC, D.SlNO ASC
+        OPTION (RECOMPILE);
     END
     ELSE IF @View = ''DATE_ITEM_SUMMARY'' OR @View = ''DATE_MATRIX''
     BEGIN
@@ -170,7 +181,11 @@ BEGIN
             '''' AS Paymode,
             '''' AS BilledBy
         FROM dbo.SMaster M WITH (NOLOCK)
-        INNER JOIN dbo.SDetails D WITH (NOLOCK) ON M.BillNo = D.BillNo
+        INNER JOIN dbo.SDetails D WITH (NOLOCK)
+            ON M.BillNo = D.BillNo
+           AND M.BranchId = D.BranchId
+           AND M.CompanyId = D.CompanyId
+           AND M.FinYearId = D.FinYearId
         LEFT JOIN dbo.ItemMaster IM WITH (NOLOCK) ON D.ItemId = IM.ItemId
         OUTER APPLY (
             SELECT TOP 1 ps.BarCode
@@ -181,22 +196,16 @@ BEGIN
         ) PS
         WHERE ISNULL(M.CancelFlag, 0) = 0
           AND ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0
-          AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
-          AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
-          AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)
-          AND (@CustomerLedgerId = 0 OR ISNULL(M.LedgerID, 0) = @CustomerLedgerId)
+          AND (@CompanyId = 0 OR M.CompanyId = @CompanyId)
+          AND (@BranchId = 0 OR M.BranchId = @BranchId)
+          AND (@FinYearId = 0 OR M.FinYearId = @FinYearId)
+          AND (@CustomerLedgerId = 0 OR M.LedgerID = @CustomerLedgerId)
+          AND (@RangeStart IS NULL OR M.BillDate >= @RangeStart)
+          AND (@RangeEnd IS NULL OR M.BillDate < @RangeEnd)
           AND (@CleanSearch IS NULL OR D.ItemName LIKE ''%'' + @CleanSearch + ''%'' OR D.Barcode LIKE ''%'' + @CleanSearch + ''%'' OR PS.BarCode LIKE ''%'' + @CleanSearch + ''%'')
-          AND (
-                @Mode = ''ALL''
-                OR (@Mode = ''DATE_RANGE'' AND CAST(M.BillDate AS DATE) >= @StartDate AND CAST(M.BillDate AS DATE) <= @EndDate)
-                OR (@Mode = ''MONTH_WISE'' AND (
-                    (@Year = 0 OR YEAR(M.BillDate) = @Year) AND
-                    (@Month = 0 OR MONTH(M.BillDate) = @Month)
-                ))
-                OR (@Mode = ''YEAR_WISE'' AND (@Year = 0 OR YEAR(M.BillDate) = @Year))
-              )
         GROUP BY CAST(M.BillDate AS DATE), D.ItemId, D.ItemName, D.Unit
-        ORDER BY CAST(M.BillDate AS DATE) DESC, D.ItemName ASC;
+        ORDER BY CAST(M.BillDate AS DATE) DESC, D.ItemName ASC
+        OPTION (RECOMPILE);
     END
     ELSE
     BEGIN
@@ -226,7 +235,11 @@ BEGIN
             '''' AS Paymode,
             '''' AS BilledBy
         FROM dbo.SMaster M WITH (NOLOCK)
-        INNER JOIN dbo.SDetails D WITH (NOLOCK) ON M.BillNo = D.BillNo
+        INNER JOIN dbo.SDetails D WITH (NOLOCK)
+            ON M.BillNo = D.BillNo
+           AND M.BranchId = D.BranchId
+           AND M.CompanyId = D.CompanyId
+           AND M.FinYearId = D.FinYearId
         LEFT JOIN dbo.ItemMaster IM WITH (NOLOCK) ON D.ItemId = IM.ItemId
         OUTER APPLY (
             SELECT TOP 1 ps.BarCode
@@ -237,22 +250,16 @@ BEGIN
         ) PS
         WHERE ISNULL(M.CancelFlag, 0) = 0
           AND ISNULL(D.IsBlackItem, ISNULL(IM.IsBlackItem, 0)) = 0
-          AND (@CompanyId = 0 OR ISNULL(M.CompanyId, 0) = @CompanyId)
-          AND (@BranchId = 0 OR ISNULL(M.BranchId, 0) = @BranchId)
-          AND (@FinYearId = 0 OR ISNULL(M.FinYearId, 0) = @FinYearId)
-          AND (@CustomerLedgerId = 0 OR ISNULL(M.LedgerID, 0) = @CustomerLedgerId)
+          AND (@CompanyId = 0 OR M.CompanyId = @CompanyId)
+          AND (@BranchId = 0 OR M.BranchId = @BranchId)
+          AND (@FinYearId = 0 OR M.FinYearId = @FinYearId)
+          AND (@CustomerLedgerId = 0 OR M.LedgerID = @CustomerLedgerId)
+          AND (@RangeStart IS NULL OR M.BillDate >= @RangeStart)
+          AND (@RangeEnd IS NULL OR M.BillDate < @RangeEnd)
           AND (@CleanSearch IS NULL OR D.ItemName LIKE ''%'' + @CleanSearch + ''%'' OR D.Barcode LIKE ''%'' + @CleanSearch + ''%'' OR PS.BarCode LIKE ''%'' + @CleanSearch + ''%'')
-          AND (
-                @Mode = ''ALL''
-                OR (@Mode = ''DATE_RANGE'' AND CAST(M.BillDate AS DATE) >= @StartDate AND CAST(M.BillDate AS DATE) <= @EndDate)
-                OR (@Mode = ''MONTH_WISE'' AND (
-                    (@Year = 0 OR YEAR(M.BillDate) = @Year) AND
-                    (@Month = 0 OR MONTH(M.BillDate) = @Month)
-                ))
-                OR (@Mode = ''YEAR_WISE'' AND (@Year = 0 OR YEAR(M.BillDate) = @Year))
-              )
         GROUP BY D.ItemId, D.ItemName, D.Unit
-        ORDER BY D.ItemName ASC;
+        ORDER BY D.ItemName ASC
+        OPTION (RECOMPILE);
     END
 END
 ';

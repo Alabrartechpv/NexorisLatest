@@ -81,7 +81,7 @@ WHERE v.LedgerID = @LedgerId
   AND (@CompanyId <= 0 OR v.CompanyID = @CompanyId)
   AND (@BranchId <= 0 OR v.BranchID = @BranchId)
   AND (@FinYearId <= 0 OR v.FinYearID = @FinYearId)
-  AND CAST(v.VoucherDate AS DATE) < CAST(@FromDate AS DATE)
+  AND v.VoucherDate < @FromDate
   AND ISNULL(v.CancelFlag, 0) = 0;";
 
                 using (var cmd = new SqlCommand(priorSql, (SqlConnection)DataConnection))
@@ -134,9 +134,11 @@ WHERE v.LedgerID = @LedgerId
   AND (@CompanyId <= 0 OR v.CompanyID = @CompanyId)
   AND (@BranchId <= 0 OR v.BranchID = @BranchId)
   AND (@FinYearId <= 0 OR v.FinYearID = @FinYearId)
-  AND CAST(v.VoucherDate AS DATE) BETWEEN CAST(@FromDate AS DATE) AND CAST(@ToDate AS DATE)
+  AND v.VoucherDate >= @FromDate
+  AND v.VoucherDate < DATEADD(DAY, 1, @ToDate)
   AND ISNULL(v.CancelFlag, 0) = 0
-ORDER BY v.VoucherDate, v.VoucherID, v.SlNo;";
+ORDER BY v.VoucherDate, v.VoucherID, v.SlNo
+OPTION (RECOMPILE);";
 
                 using (var cmd = new SqlCommand(txnSql, (SqlConnection)DataConnection))
                 {

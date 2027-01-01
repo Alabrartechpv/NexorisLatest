@@ -90,6 +90,7 @@ namespace PosBranch_Win.Reports.PurchaseReports
         private string _selectedCategory = string.Empty;
         private Dictionary<string, ItemGroupCategoryInfo> _itemGroupCategoryCache;
         private Dictionary<string, ItemGroupCategoryInfo> _itemGroupCategoryByNameCache;
+        private bool _itemGroupCategoryCacheLoaded;
 
         private class ItemGroupCategoryInfo
         {
@@ -1877,42 +1878,54 @@ namespace PosBranch_Win.Reports.PurchaseReports
                 DataTable masterTable = dsHierarchical.Tables["PurchaseMaster"];
                 DataTable detailTable = dsHierarchical.Tables["PurchaseDetail"];
 
-                foreach (var bill in fastData.Masters)
+                masterTable.BeginLoadData();
+                detailTable.BeginLoadData();
+                HashSet<int> loadedPurchaseNos = new HashSet<int>();
+                try
                 {
-                    if (bill.PurchaseNo > 0)
+                    foreach (var bill in fastData.Masters)
                     {
-                        DataRow row = masterTable.NewRow();
-                        row["PurchaseNo"] = bill.PurchaseNo;
-                        row["PurchaseDate"] = bill.PurchaseDate;
-                        row["InvoiceNo"] = bill.InvoiceNo ?? "";
-                        row["InvoiceDate"] = bill.InvoiceDate;
-                        row["VendorName"] = bill.VendorName ?? "";
-                        row["Paymode"] = bill.Paymode ?? "";
-                        row["SubTotal"] = bill.SubTotal;
-                        row["GrandTotal"] = bill.GrandTotal;
-                        row["PayedAmount"] = bill.PayedAmount;
-                        row["BilledBy"] = bill.BilledBy ?? "";
-                        masterTable.Rows.Add(row);
+                        if (bill.PurchaseNo > 0)
+                        {
+                            DataRow row = masterTable.NewRow();
+                            row["PurchaseNo"] = bill.PurchaseNo;
+                            row["PurchaseDate"] = bill.PurchaseDate;
+                            row["InvoiceNo"] = bill.InvoiceNo ?? "";
+                            row["InvoiceDate"] = bill.InvoiceDate;
+                            row["VendorName"] = bill.VendorName ?? "";
+                            row["Paymode"] = bill.Paymode ?? "";
+                            row["SubTotal"] = bill.SubTotal;
+                            row["GrandTotal"] = bill.GrandTotal;
+                            row["PayedAmount"] = bill.PayedAmount;
+                            row["BilledBy"] = bill.BilledBy ?? "";
+                            masterTable.Rows.Add(row);
+                            loadedPurchaseNos.Add(bill.PurchaseNo);
+                        }
+                    }
+
+                    EnsureItemGroupCategoryCache();
+                    foreach (var detail in fastData.Details)
+                    {
+                        if (!loadedPurchaseNos.Contains(detail.PurchaseNo)) continue;
+                        DataRow row = detailTable.NewRow();
+                        row["PurchaseNo"] = detail.PurchaseNo;
+                        row["SlNo"] = detail.SlNo;
+                        row["ItemName"] = detail.ItemName ?? "";
+                        row["BarCode"] = detail.BarCode ?? "";
+                        PopulateDetailRowGroupAndCategory(row, detail);
+                        row["Unit"] = detail.Unit ?? "";
+                        row["Packing"] = detail.Packing ?? "";
+                        row["Qty"] = detail.Qty;
+                        row["Cost"] = detail.Cost;
+                        row["Amount"] = detail.Amount;
+                        row["Free"] = detail.Free;
+                        detailTable.Rows.Add(row);
                     }
                 }
-
-                var loadedPurchaseNos = new HashSet<int>(masterTable.AsEnumerable().Select(r => r.Field<int>("PurchaseNo")));
-                foreach (var detail in fastData.Details)
+                finally
                 {
-                    if (!loadedPurchaseNos.Contains(detail.PurchaseNo)) continue;
-                    DataRow row = detailTable.NewRow();
-                    row["PurchaseNo"] = detail.PurchaseNo;
-                    row["SlNo"] = detail.SlNo;
-                    row["ItemName"] = detail.ItemName ?? "";
-                    row["BarCode"] = detail.BarCode ?? "";
-                    PopulateDetailRowGroupAndCategory(row, detail);
-                    row["Unit"] = detail.Unit ?? "";
-                    row["Packing"] = detail.Packing ?? "";
-                    row["Qty"] = detail.Qty;
-                    row["Cost"] = detail.Cost;
-                    row["Amount"] = detail.Amount;
-                    row["Free"] = detail.Free;
-                    detailTable.Rows.Add(row);
+                    detailTable.EndLoadData();
+                    masterTable.EndLoadData();
                 }
 
                 // STEP 6: Recreate relation
@@ -1943,8 +1956,8 @@ namespace PosBranch_Win.Reports.PurchaseReports
 
                 UpdateGroupCategoryColumnVisibility();
 
-                // STEP 9: Force refresh
-                ultraGridMaster.DisplayLayout.PerformAutoResizeColumns(false, PerformAutoSizeType.AllRowsInBand);
+                // STEP 9: Force refresh (auto-size visible rows only for fast rendering)
+                ultraGridMaster.DisplayLayout.PerformAutoResizeColumns(false, PerformAutoSizeType.VisibleRows);
                 ultraGridMaster.Refresh();
                 Application.DoEvents();
 
@@ -2575,8 +2588,8 @@ namespace PosBranch_Win.Reports.PurchaseReports
 
                 UpdateGroupCategoryColumnVisibility();
 
-                // Force complete grid refresh
-                ultraGridMaster.DisplayLayout.PerformAutoResizeColumns(false, PerformAutoSizeType.AllRowsInBand);
+                // Force complete grid refresh (auto-size visible rows only for fast rendering)
+                ultraGridMaster.DisplayLayout.PerformAutoResizeColumns(false, PerformAutoSizeType.VisibleRows);
                 ultraGridMaster.Refresh();
                 Application.DoEvents();
 
@@ -2633,47 +2646,57 @@ namespace PosBranch_Win.Reports.PurchaseReports
                 // Step 4: Apply filters to master data BEFORE adding to DataTable
                 var filteredMasterData = ApplyMasterFilters(fastData.Masters);
 
-                // Step 5: Add filtered master data to DataTable
+                // Step 5 & 6: Add filtered master data and matching details
                 DataTable masterTable = dsHierarchical.Tables["PurchaseMaster"];
                 DataTable detailTable = dsHierarchical.Tables["PurchaseDetail"];
-                var filteredPurchaseNos = new HashSet<int>();
-                foreach (var bill in filteredMasterData)
+                masterTable.BeginLoadData();
+                detailTable.BeginLoadData();
+                try
                 {
-                    if (bill.PurchaseNo > 0)
+                    var filteredPurchaseNos = new HashSet<int>();
+                    foreach (var bill in filteredMasterData)
                     {
-                        DataRow row = masterTable.NewRow();
-                        row["PurchaseNo"] = bill.PurchaseNo;
-                        row["PurchaseDate"] = bill.PurchaseDate;
-                        row["InvoiceNo"] = bill.InvoiceNo ?? "";
-                        row["InvoiceDate"] = bill.InvoiceDate;
-                        row["VendorName"] = bill.VendorName ?? "";
-                        row["Paymode"] = bill.Paymode ?? "";
-                        row["SubTotal"] = bill.SubTotal;
-                        row["GrandTotal"] = bill.GrandTotal;
-                        row["PayedAmount"] = bill.PayedAmount;
-                        row["BilledBy"] = bill.BilledBy ?? "";
-                        masterTable.Rows.Add(row);
-                        filteredPurchaseNos.Add(bill.PurchaseNo);
+                        if (bill.PurchaseNo > 0)
+                        {
+                            DataRow row = masterTable.NewRow();
+                            row["PurchaseNo"] = bill.PurchaseNo;
+                            row["PurchaseDate"] = bill.PurchaseDate;
+                            row["InvoiceNo"] = bill.InvoiceNo ?? "";
+                            row["InvoiceDate"] = bill.InvoiceDate;
+                            row["VendorName"] = bill.VendorName ?? "";
+                            row["Paymode"] = bill.Paymode ?? "";
+                            row["SubTotal"] = bill.SubTotal;
+                            row["GrandTotal"] = bill.GrandTotal;
+                            row["PayedAmount"] = bill.PayedAmount;
+                            row["BilledBy"] = bill.BilledBy ?? "";
+                            masterTable.Rows.Add(row);
+                            filteredPurchaseNos.Add(bill.PurchaseNo);
+                        }
+                    }
+
+                    EnsureItemGroupCategoryCache();
+                    foreach (var detail in fastData.Details)
+                    {
+                        if (!filteredPurchaseNos.Contains(detail.PurchaseNo)) continue;
+                        DataRow row = detailTable.NewRow();
+                        row["PurchaseNo"] = detail.PurchaseNo;
+                        row["SlNo"] = detail.SlNo;
+                        row["ItemName"] = detail.ItemName ?? "";
+                        row["BarCode"] = detail.BarCode ?? "";
+                        PopulateDetailRowGroupAndCategory(row, detail);
+                        row["Unit"] = detail.Unit ?? "";
+                        row["Packing"] = detail.Packing ?? "";
+                        row["Qty"] = detail.Qty;
+                        row["Cost"] = detail.Cost;
+                        row["Amount"] = detail.Amount;
+                        row["Free"] = detail.Free;
+                        detailTable.Rows.Add(row);
                     }
                 }
-
-                // Step 6: Attach details for filtered purchases from the same single SP result
-                foreach (var detail in fastData.Details)
+                finally
                 {
-                    if (!filteredPurchaseNos.Contains(detail.PurchaseNo)) continue;
-                    DataRow row = detailTable.NewRow();
-                    row["PurchaseNo"] = detail.PurchaseNo;
-                    row["SlNo"] = detail.SlNo;
-                    row["ItemName"] = detail.ItemName ?? "";
-                    row["BarCode"] = detail.BarCode ?? "";
-                    PopulateDetailRowGroupAndCategory(row, detail);
-                    row["Unit"] = detail.Unit ?? "";
-                    row["Packing"] = detail.Packing ?? "";
-                    row["Qty"] = detail.Qty;
-                    row["Cost"] = detail.Cost;
-                    row["Amount"] = detail.Amount;
-                    row["Free"] = detail.Free;
-                    detailTable.Rows.Add(row);
+                    detailTable.EndLoadData();
+                    masterTable.EndLoadData();
                 }
 
                 // Step 7: Recreate the relation
@@ -3074,7 +3097,8 @@ namespace PosBranch_Win.Reports.PurchaseReports
 
         private void EnsureItemGroupCategoryCache()
         {
-            if (_itemGroupCategoryCache != null && _itemGroupCategoryCache.Count > 0) return;
+            if (_itemGroupCategoryCacheLoaded) return;
+            _itemGroupCategoryCacheLoaded = true;
             try
             {
                 if (_dropdowns == null) _dropdowns = new Dropdowns();

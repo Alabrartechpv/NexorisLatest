@@ -671,11 +671,11 @@ namespace PosBranch_Win.Reports.SalesReports
                 if (customerFilter.Equals("ALL", StringComparison.OrdinalIgnoreCase)) customerFilter = "";
                 string returnNoFilter = txtReturnNo.Text?.Trim() ?? "";
 
-                // Fetch Returns from repository
-                List<SalesReturnReportMaster> returns = _reportRepository.GetSalesReturnRecords(fromDate, toDate, SessionContext.BranchId);
+                // Fetch Returns + all Details in ONE fast round-trip (eliminates N+1 loop)
+                var fastData = _reportRepository.GetSalesReturnBillsWithDetails(fromDate, toDate, SessionContext.BranchId);
 
                 // Filter master returns
-                var filteredReturns = returns.AsEnumerable();
+                var filteredReturns = fastData.Masters.AsEnumerable();
 
                 if (!string.IsNullOrEmpty(customerFilter))
                 {
@@ -694,6 +694,9 @@ namespace PosBranch_Win.Reports.SalesReports
                 }
 
                 var finalReturns = filteredReturns.ToList();
+                var detailsByReturn = fastData.Details
+                    .GroupBy(d => d.SReturnNo)
+                    .ToDictionary(g => g.Key, g => g.ToList());
 
                 // Create Master-Detail DataSet
                 DataSet dsHierarchical = new DataSet("SalesReturnMasterDetail");
@@ -738,52 +741,60 @@ namespace PosBranch_Win.Reports.SalesReports
                 decimal totalGrandTotal = 0;
                 int masterSerial = 1;
 
-                foreach (var ret in finalReturns)
+                masterTable.BeginLoadData();
+                detailTable.BeginLoadData();
+                try
                 {
-                    decimal retTaxTotal = 0;
-                    var details = _reportRepository.GetSalesReturnReportDetails(ret.SReturnNo);
-
-                    if (details?.Details != null && details.Details.Count > 0)
+                    foreach (var ret in finalReturns)
                     {
-                        int detailSerial = 1;
-                        foreach (var d in details.Details)
+                        decimal retTaxTotal = 0;
+                        if (detailsByReturn.TryGetValue(ret.SReturnNo, out var retDetails) && retDetails.Count > 0)
                         {
-                            DataRow dRow = detailTable.NewRow();
-                            dRow["SReturnNo"] = ret.SReturnNo;
-                            dRow["SlNo"] = detailSerial++;
-                            dRow["ItemName"] = d.ItemName ?? "";
-                            PopulateDetailRowGroupAndCategory(dRow, d.ItemName);
-                            dRow["Unit"] = d.Unit ?? "";
-                            dRow["Packing"] = d.Packing ?? "";
-                            dRow["Qty"] = Convert.ToDecimal(d.Qty);
-                            dRow["SalesPrice"] = Convert.ToDecimal(d.SalesPrice);
-                            dRow["TaxPer"] = Convert.ToDecimal(d.TaxPer);
-                            dRow["TaxAmt"] = Convert.ToDecimal(d.TaxAmt);
-                            dRow["Amount"] = Convert.ToDecimal(d.Amount);
-                            dRow["Reason"] = d.Reason ?? "";
-                            detailTable.Rows.Add(dRow);
+                            int detailSerial = 1;
+                            foreach (var d in retDetails)
+                            {
+                                DataRow dRow = detailTable.NewRow();
+                                dRow["SReturnNo"] = ret.SReturnNo;
+                                dRow["SlNo"] = detailSerial++;
+                                dRow["ItemName"] = d.ItemName ?? "";
+                                PopulateDetailRowGroupAndCategory(dRow, d.ItemName);
+                                dRow["Unit"] = d.Unit ?? "";
+                                dRow["Packing"] = d.Packing ?? "";
+                                dRow["Qty"] = Convert.ToDecimal(d.Qty);
+                                dRow["SalesPrice"] = Convert.ToDecimal(d.SalesPrice);
+                                dRow["TaxPer"] = Convert.ToDecimal(d.TaxPer);
+                                dRow["TaxAmt"] = Convert.ToDecimal(d.TaxAmt);
+                                dRow["Amount"] = Convert.ToDecimal(d.Amount);
+                                dRow["Reason"] = d.Reason ?? "";
+                                detailTable.Rows.Add(dRow);
 
-                            totalQty += Convert.ToDecimal(d.Qty);
-                            retTaxTotal += Convert.ToDecimal(d.TaxAmt);
+                                totalQty += Convert.ToDecimal(d.Qty);
+                                retTaxTotal += Convert.ToDecimal(d.TaxAmt);
+                            }
                         }
+
+                        DataRow mRow = masterTable.NewRow();
+                        mRow["SlNo"] = masterSerial++;
+                        mRow["SReturnNo"] = ret.SReturnNo;
+                        mRow["SReturnDate"] = ret.SReturnDate;
+                        mRow["InvoiceNo"] = ret.InvoiceNo ?? "";
+                        mRow["InvoiceDate"] = ret.InvoiceDate;
+                        mRow["CustomerName"] = ret.CustomerName ?? "";
+                        mRow["Paymode"] = ret.Paymode ?? "";
+                        mRow["SubTotal"] = Convert.ToDecimal(ret.SubTotal);
+                        mRow["TaxAmt"] = retTaxTotal;
+                        mRow["GrandTotal"] = Convert.ToDecimal(ret.GrandTotal);
+                        masterTable.Rows.Add(mRow);
+
+                        totalSubTotal += Convert.ToDecimal(ret.SubTotal);
+                        totalTax += retTaxTotal;
+                        totalGrandTotal += Convert.ToDecimal(ret.GrandTotal);
                     }
-
-                    DataRow mRow = masterTable.NewRow();
-                    mRow["SlNo"] = masterSerial++;
-                    mRow["SReturnNo"] = ret.SReturnNo;
-                    mRow["SReturnDate"] = ret.SReturnDate;
-                    mRow["InvoiceNo"] = ret.InvoiceNo ?? "";
-                    mRow["InvoiceDate"] = ret.InvoiceDate;
-                    mRow["CustomerName"] = ret.CustomerName ?? "";
-                    mRow["Paymode"] = ret.Paymode ?? "";
-                    mRow["SubTotal"] = Convert.ToDecimal(ret.SubTotal);
-                    mRow["TaxAmt"] = retTaxTotal;
-                    mRow["GrandTotal"] = Convert.ToDecimal(ret.GrandTotal);
-                    masterTable.Rows.Add(mRow);
-
-                    totalSubTotal += Convert.ToDecimal(ret.SubTotal);
-                    totalTax += retTaxTotal;
-                    totalGrandTotal += Convert.ToDecimal(ret.GrandTotal);
+                }
+                finally
+                {
+                    detailTable.EndLoadData();
+                    masterTable.EndLoadData();
                 }
 
                 dsHierarchical.Tables.Add(masterTable);

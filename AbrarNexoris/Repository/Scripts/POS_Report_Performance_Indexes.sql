@@ -67,5 +67,74 @@ BEGIN
 END
 GO
 
+-- 7. PReturnMaster: fast date-range & branch scans for all Purchase Return reports
+IF OBJECT_ID('dbo.PReturnMaster', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_PReturnMaster_Branch_PReturnDate_Cancel' AND object_id = OBJECT_ID('dbo.PReturnMaster'))
+BEGIN
+    CREATE NONCLUSTERED INDEX IX_PReturnMaster_Branch_PReturnDate_Cancel
+    ON dbo.PReturnMaster (BranchId, PReturnDate, CancelFlag)
+    INCLUDE (PReturnNo, CompanyId, FinYearId, InvoiceNo, InvoiceDate, VendorName, LedgerID, Paymode, SubTotal, GrandTotal, UserName);
+END
+GO
+
+-- 8. PReturnDetails: fast joins from PReturnMaster -> PReturnDetails for all Purchase Return reports
+IF OBJECT_ID('dbo.PReturnDetails', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_PReturnDetails_Branch_PReturnNo' AND object_id = OBJECT_ID('dbo.PReturnDetails'))
+BEGIN
+    CREATE NONCLUSTERED INDEX IX_PReturnDetails_Branch_PReturnNo
+    ON dbo.PReturnDetails (BranchID, PReturnNo)
+    INCLUDE (SlNo, ItemID, ItemName, UnitId, Unit, Packing, Qty, Returned, Returnqty, Free, Cost, DisAmt, TaxPer, TaxAmt, Amount, TotalSP, Reason);
+END
+GO
+
+-- 9. SReturnMaster: fast date-range & branch scans for all Sales Return reports
+IF OBJECT_ID('dbo.SReturnMaster', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_SReturnMaster_Branch_SReturnDate_Cancel' AND object_id = OBJECT_ID('dbo.SReturnMaster'))
+BEGIN
+    CREATE NONCLUSTERED INDEX IX_SReturnMaster_Branch_SReturnDate_Cancel
+    ON dbo.SReturnMaster (BranchId, SReturnDate, CancelFlag)
+    INCLUDE (SReturnNo, CompanyId, FinYearId, InvoiceNo, InvoiceDate, CustomerName, LedgerID, Paymode, SubTotal, GrandTotal, UserName);
+END
+GO
+
+-- 10. SReturnDetails: fast joins from SReturnMaster -> SReturnDetails for all Sales Return reports
+IF OBJECT_ID('dbo.SReturnDetails', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_SReturnDetails_Branch_SReturnNo' AND object_id = OBJECT_ID('dbo.SReturnDetails'))
+BEGIN
+    CREATE NONCLUSTERED INDEX IX_SReturnDetails_Branch_SReturnNo
+    ON dbo.SReturnDetails (BranchID, SReturnNo)
+    INCLUDE (SlNo, ItemID, ItemName, UnitId, Unit, Packing, Qty, ReturnQty, ReturnedQty, Free, SalesPrice, DisAmt, TaxPer, TaxAmt, Amount, TotalSP, Reason);
+END
+GO
+
+-- 11. Vouchers: speeds up General Ledger, Bank Statement, Day Book, Trial Balance & Cash/Bank Book
+IF OBJECT_ID('dbo.Vouchers', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Vouchers_Branch_Ledger_Date' AND object_id = OBJECT_ID('dbo.Vouchers'))
+BEGIN
+    CREATE NONCLUSTERED INDEX IX_Vouchers_Branch_Ledger_Date
+    ON dbo.Vouchers (BranchID, LedgerID, VoucherDate, CancelFlag)
+    INCLUDE (CompanyID, FinYearID, VoucherID, VoucherNumber, VoucherType, Debit, Credit, Mode, Narration);
+END
+GO
+
+-- 12. StockAdjustmentMaster & Details: speeds up Datewise & regular Stock Adjustment reports
+IF OBJECT_ID('dbo.StockAdjustmentMaster', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_StockAdjustmentMaster_Branch_Date_Cancel' AND object_id = OBJECT_ID('dbo.StockAdjustmentMaster'))
+BEGIN
+    CREATE NONCLUSTERED INDEX IX_StockAdjustmentMaster_Branch_Date_Cancel
+    ON dbo.StockAdjustmentMaster (BranchId, StockAdjustmentDate, CancelFlag)
+    INCLUDE (Id, CompanyId, FinYearId, StockAdjustmentNo, LedgerId, UserId, Comments);
+END
+GO
+
+IF OBJECT_ID('dbo.StockAdjustmentDetails', 'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_StockAdjustmentDetails_MasterId' AND object_id = OBJECT_ID('dbo.StockAdjustmentDetails'))
+BEGIN
+    CREATE NONCLUSTERED INDEX IX_StockAdjustmentDetails_MasterId
+    ON dbo.StockAdjustmentDetails (StockAdjustmentMasterId, CancelFlag)
+    INCLUDE (SlNo, ItemId, UnitId, SystemStock, PhysicalStock, QtyDifference, Cost, Reason);
+END
+GO
+
 PRINT 'NexorisPOS report performance indexes ensured successfully.';
 GO

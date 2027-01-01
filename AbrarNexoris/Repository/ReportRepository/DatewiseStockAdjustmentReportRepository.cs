@@ -61,18 +61,29 @@ BEGIN
 
     DECLARE @StartDate DATE = @FromDate;
     DECLARE @EndDate DATE = @ToDate;
+    DECLARE @RangeStart DATETIME = NULL;
+    DECLARE @RangeEnd DATETIME = NULL;
 
-    IF @Mode = ''MONTH_WISE''
+    IF @Mode = ''DATE_RANGE''
+    BEGIN
+        IF @StartDate IS NOT NULL SET @RangeStart = CAST(@StartDate AS DATETIME);
+        IF @EndDate IS NOT NULL SET @RangeEnd = DATEADD(DAY, 1, CAST(@EndDate AS DATETIME));
+    END
+    ELSE IF @Mode = ''MONTH_WISE''
     BEGIN
         IF @Year > 0 AND @Month > 0
         BEGIN
             SET @StartDate = DATEFROMPARTS(@Year, @Month, 1);
             SET @EndDate = EOMONTH(@StartDate);
+            SET @RangeStart = CAST(@StartDate AS DATETIME);
+            SET @RangeEnd = DATEADD(MONTH, 1, @RangeStart);
         END
         ELSE IF @Year > 0 AND (@Month = 0 OR @Month IS NULL)
         BEGIN
             SET @StartDate = DATEFROMPARTS(@Year, 1, 1);
             SET @EndDate = DATEFROMPARTS(@Year, 12, 31);
+            SET @RangeStart = CAST(@StartDate AS DATETIME);
+            SET @RangeEnd = DATEADD(YEAR, 1, @RangeStart);
         END
     END
     ELSE IF @Mode = ''YEAR_WISE''
@@ -81,6 +92,8 @@ BEGIN
         BEGIN
             SET @StartDate = DATEFROMPARTS(@Year, 1, 1);
             SET @EndDate = DATEFROMPARTS(@Year, 12, 31);
+            SET @RangeStart = CAST(@StartDate AS DATETIME);
+            SET @RangeEnd = DATEADD(YEAR, 1, @RangeStart);
         END
     END
 
@@ -117,9 +130,11 @@ BEGIN
         LEFT JOIN dbo.Users u WITH (NOLOCK) ON u.UserID = sam.UserId
         WHERE ISNULL(sam.CancelFlag, 0) = 0
           AND ISNULL(sad.CancelFlag, 0) = 0
-          AND (@CompanyId = 0 OR ISNULL(sam.CompanyId, 0) = @CompanyId)
-          AND (@BranchId = 0 OR ISNULL(sam.BranchId, 0) = @BranchId)
-          AND (@FinYearId = 0 OR ISNULL(sam.FinYearId, 0) = @FinYearId)
+          AND (@CompanyId = 0 OR sam.CompanyId = @CompanyId)
+          AND (@BranchId = 0 OR sam.BranchId = @BranchId)
+          AND (@FinYearId = 0 OR sam.FinYearId = @FinYearId)
+          AND (@RangeStart IS NULL OR sam.StockAdjustmentDate >= @RangeStart)
+          AND (@RangeEnd IS NULL OR sam.StockAdjustmentDate < @RangeEnd)
           AND (
                 @AdjType = ''ALL''
                 OR (@AdjType = ''STOCK IN'' AND ISNULL(sad.QtyDifference, 0) >= 0)
@@ -133,16 +148,8 @@ BEGIN
                 OR sad.Reason LIKE ''%'' + @CleanSearch + ''%''
                 OR sam.Comments LIKE ''%'' + @CleanSearch + ''%''
               )
-          AND (
-                @Mode = ''ALL''
-                OR (@Mode = ''DATE_RANGE'' AND CAST(sam.StockAdjustmentDate AS DATE) >= @StartDate AND CAST(sam.StockAdjustmentDate AS DATE) <= @EndDate)
-                OR (@Mode = ''MONTH_WISE'' AND (
-                    (@Year = 0 OR YEAR(sam.StockAdjustmentDate) = @Year) AND
-                    (@Month = 0 OR MONTH(sam.StockAdjustmentDate) = @Month)
-                ))
-                OR (@Mode = ''YEAR_WISE'' AND (@Year = 0 OR YEAR(sam.StockAdjustmentDate) = @Year))
-              )
-        ORDER BY sam.StockAdjustmentDate DESC, sam.StockAdjustmentNo DESC, ISNULL(sad.SlNo, 0) ASC;
+        ORDER BY sam.StockAdjustmentDate DESC, sam.StockAdjustmentNo DESC, ISNULL(sad.SlNo, 0) ASC
+        OPTION (RECOMPILE);
     END
     ELSE IF @View = ''DATE_ITEM_SUMMARY'' OR @View = ''DATE_MATRIX''
     BEGIN
@@ -178,9 +185,11 @@ BEGIN
         LEFT JOIN dbo.UnitMaster um WITH (NOLOCK) ON um.UnitID = sad.UnitId
         WHERE ISNULL(sam.CancelFlag, 0) = 0
           AND ISNULL(sad.CancelFlag, 0) = 0
-          AND (@CompanyId = 0 OR ISNULL(sam.CompanyId, 0) = @CompanyId)
-          AND (@BranchId = 0 OR ISNULL(sam.BranchId, 0) = @BranchId)
-          AND (@FinYearId = 0 OR ISNULL(sam.FinYearId, 0) = @FinYearId)
+          AND (@CompanyId = 0 OR sam.CompanyId = @CompanyId)
+          AND (@BranchId = 0 OR sam.BranchId = @BranchId)
+          AND (@FinYearId = 0 OR sam.FinYearId = @FinYearId)
+          AND (@RangeStart IS NULL OR sam.StockAdjustmentDate >= @RangeStart)
+          AND (@RangeEnd IS NULL OR sam.StockAdjustmentDate < @RangeEnd)
           AND (
                 @AdjType = ''ALL''
                 OR (@AdjType = ''STOCK IN'' AND ISNULL(sad.QtyDifference, 0) >= 0)
@@ -194,17 +203,9 @@ BEGIN
                 OR sad.Reason LIKE ''%'' + @CleanSearch + ''%''
                 OR sam.Comments LIKE ''%'' + @CleanSearch + ''%''
               )
-          AND (
-                @Mode = ''ALL''
-                OR (@Mode = ''DATE_RANGE'' AND CAST(sam.StockAdjustmentDate AS DATE) >= @StartDate AND CAST(sam.StockAdjustmentDate AS DATE) <= @EndDate)
-                OR (@Mode = ''MONTH_WISE'' AND (
-                    (@Year = 0 OR YEAR(sam.StockAdjustmentDate) = @Year) AND
-                    (@Month = 0 OR MONTH(sam.StockAdjustmentDate) = @Month)
-                ))
-                OR (@Mode = ''YEAR_WISE'' AND (@Year = 0 OR YEAR(sam.StockAdjustmentDate) = @Year))
-              )
         GROUP BY CAST(sam.StockAdjustmentDate AS DATE), sad.ItemId, im.Description, um.UnitName
-        ORDER BY CAST(sam.StockAdjustmentDate AS DATE) DESC, ISNULL(im.Description, ''Unknown Item'') ASC;
+        ORDER BY CAST(sam.StockAdjustmentDate AS DATE) DESC, ISNULL(im.Description, ''Unknown Item'') ASC
+        OPTION (RECOMPILE);
     END
     ELSE IF @View = ''ITEM_SUMMARY''
     BEGIN
@@ -240,9 +241,11 @@ BEGIN
         LEFT JOIN dbo.UnitMaster um WITH (NOLOCK) ON um.UnitID = sad.UnitId
         WHERE ISNULL(sam.CancelFlag, 0) = 0
           AND ISNULL(sad.CancelFlag, 0) = 0
-          AND (@CompanyId = 0 OR ISNULL(sam.CompanyId, 0) = @CompanyId)
-          AND (@BranchId = 0 OR ISNULL(sam.BranchId, 0) = @BranchId)
-          AND (@FinYearId = 0 OR ISNULL(sam.FinYearId, 0) = @FinYearId)
+          AND (@CompanyId = 0 OR sam.CompanyId = @CompanyId)
+          AND (@BranchId = 0 OR sam.BranchId = @BranchId)
+          AND (@FinYearId = 0 OR sam.FinYearId = @FinYearId)
+          AND (@RangeStart IS NULL OR sam.StockAdjustmentDate >= @RangeStart)
+          AND (@RangeEnd IS NULL OR sam.StockAdjustmentDate < @RangeEnd)
           AND (
                 @AdjType = ''ALL''
                 OR (@AdjType = ''STOCK IN'' AND ISNULL(sad.QtyDifference, 0) >= 0)
@@ -256,17 +259,9 @@ BEGIN
                 OR sad.Reason LIKE ''%'' + @CleanSearch + ''%''
                 OR sam.Comments LIKE ''%'' + @CleanSearch + ''%''
               )
-          AND (
-                @Mode = ''ALL''
-                OR (@Mode = ''DATE_RANGE'' AND CAST(sam.StockAdjustmentDate AS DATE) >= @StartDate AND CAST(sam.StockAdjustmentDate AS DATE) <= @EndDate)
-                OR (@Mode = ''MONTH_WISE'' AND (
-                    (@Year = 0 OR YEAR(sam.StockAdjustmentDate) = @Year) AND
-                    (@Month = 0 OR MONTH(sam.StockAdjustmentDate) = @Month)
-                ))
-                OR (@Mode = ''YEAR_WISE'' AND (@Year = 0 OR YEAR(sam.StockAdjustmentDate) = @Year))
-              )
         GROUP BY sad.ItemId, im.Description, um.UnitName
-        ORDER BY ISNULL(im.Description, ''Unknown Item'') ASC;
+        ORDER BY ISNULL(im.Description, ''Unknown Item'') ASC
+        OPTION (RECOMPILE);
     END
 END
 ';
